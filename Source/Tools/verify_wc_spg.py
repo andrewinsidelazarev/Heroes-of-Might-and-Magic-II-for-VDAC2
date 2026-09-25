@@ -8,9 +8,9 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE / "ZumaRef"))
+sys.path.insert(0, str(HERE))
 
-from inject_zuma_to_wc_img import ATTR_DIRECTORY, Fat32Image  # noqa: E402
+from inject_hmm2_to_wc_img import ATTR_DIRECTORY, Fat32Image  # noqa: E402
 
 
 def sha(data: bytes) -> str:
@@ -35,8 +35,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Проверить SPG внутри wc.img по SHA256.")
     parser.add_argument("--img", type=Path, required=True)
     parser.add_argument("--src", type=Path, default=Path("Build/hmm2_vdac2.spg"))
-    parser.add_argument("--dir", nargs="+", default=["GAMES", "HEROES 2"])
-    parser.add_argument("--name", default="HMM2VD2.SPG")
+    parser.add_argument("--dir", nargs="+", default=["Games", "HMM2"])
+    parser.add_argument("--name", default="HMM2_VD2.SPG")
     args = parser.parse_args()
 
     local = args.src.read_bytes()

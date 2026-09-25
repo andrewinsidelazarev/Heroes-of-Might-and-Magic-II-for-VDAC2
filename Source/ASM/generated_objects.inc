@@ -8,7 +8,7 @@ OBJECT_OPAQUE_PALETTE_SIZE EQU 512
 OBJECT_ATLAS_PAGE_BASE  EQU #07
 OBJECT_ATLAS_PAGE_COUNT EQU 28
 OBJECT_ATLAS_SIZE       EQU 451322
-HERO_SPRITE_RAMG        EQU #0F6A00
+HERO_SPRITE_RAMG        EQU #0F6E00
 HERO_SPRITE_W           EQU 47
 HERO_SPRITE_H           EQU 54
 HERO_SPRITE_OX          EQU -8
@@ -16,8 +16,8 @@ HERO_SPRITE_OY          EQU -49
 HERO_ANIM_FRAME_BYTES   EQU 5076   ; байт/кадр walk
 HERO_ANIM_COUNT         EQU 8          ; кадров/направление
 HERO_DIR_COUNT          EQU 5          ; направлений
-HERO_BUF_A_RAMG         EQU #0F6A00
-HERO_BUF_B_RAMG         EQU #0F7DD4
+HERO_BUF_A_RAMG         EQU #0F6E00
+HERO_BUF_B_RAMG         EQU #0F81D4
 SORC_SPRITE_RAMG        EQU #0B32F4
 SORC_SPRITE_W           EQU 32
 SORC_SPRITE_H           EQU 50
@@ -31,15 +31,16 @@ CURSOR_SPRITE_OY        EQU 0
 CURSOR_SPRITE_STRIDE    EQU 30
 CURSOR_SPRITE_SIZE_W    EQU 24
 CURSOR_SPRITE_SIZE_H    EQU 34
-CURSOR_SPRITE_COUNT     EQU 46
+CURSOR_SPRITE_COUNT     EQU 47
 CURSOR_POINTER_INDEX    EQU 0
 CURSOR_MOVE_BASE_INDEX  EQU 1
 CURSOR_FIGHT_BASE_INDEX EQU 9
 CURSOR_ACTION_BASE_INDEX EQU 17
 CURSOR_HEROES_INDEX    EQU 25
 CURSOR_CASTLE_INDEX    EQU 26
-CURSOR_SCROLL_BASE_INDEX EQU 38
+CURSOR_SCROLL_BASE_INDEX EQU 39
 CURSOR_BATTLE_BASE_INDEX EQU 27
+CURSOR_BATTLE_FLY_INDEX EQU 38
 CURSOR_TABLE_ENTRY_SIZE EQU 12
 UI_BORDER_W             EQU 640
 UI_BORDER_H             EQU 480
@@ -155,61 +156,64 @@ CursorSpriteTable:
                 DEFB #0F, #D0, #27, 24, 48, 39, 39, 0
                 DEFW #FFF4
                 DEFW #FFF4
-                DEFB #0F, #50, #2C, 20, 40, 32, 32, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 0) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 0) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 0) >> 8) & #FF, 20, 40, 32, 32, 0
                 DEFW #FFF6
                 DEFW #FFF6
-                DEFB #0F, #70, #2F, 23, 36, 29, 37, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 800) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 800) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 800) >> 8) & #FF, 23, 36, 29, 37, 0
                 DEFW #FFF7
                 DEFW #FFF5
-                DEFB #0F, #AC, #32, 24, 48, 39, 39, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 1628) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 1628) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 1628) >> 8) & #FF, 24, 48, 39, 39, 0
                 DEFW #FFF4
                 DEFW #FFF4
-                DEFB #0F, #2C, #37, 18, 22, 18, 29, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 2780) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 2780) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 2780) >> 8) & #FF, 18, 22, 18, 29, 0
                 DEFW #FFFB
                 DEFW #FFF7
-                DEFB #0F, #B8, #38, 13, 26, 21, 21, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 3176) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 3176) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 3176) >> 8) & #FF, 13, 26, 21, 21, 0
                 DEFW #FFFA
                 DEFW #FFFA
-                DEFB #0F, #0C, #3A, 22, 44, 36, 36, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 3516) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 3516) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 3516) >> 8) & #FF, 22, 44, 36, 36, 0
                 DEFW #FFF5
                 DEFW #FFF5
-                DEFB #0F, #D4, #3D, 14, 62, 50, 23, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 4484) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 4484) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 4484) >> 8) & #FF, 14, 62, 50, 23, 0
                 DEFW #FFF1
                 DEFW #FFF9
-                DEFB #0F, #38, #41, 22, 44, 36, 36, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 5352) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 5352) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 5352) >> 8) & #FF, 22, 44, 36, 36, 0
                 DEFW #FFF5
                 DEFW #FFF5
-                DEFB #0F, #00, #45, 22, 44, 36, 36, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 6320) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 6320) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 6320) >> 8) & #FF, 22, 44, 36, 36, 0
                 DEFW #FFF5
                 DEFW #FFF5
-                DEFB #0F, #C8, #48, 14, 62, 50, 23, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 7288) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 7288) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 7288) >> 8) & #FF, 14, 62, 50, 23, 0
                 DEFW #FFF1
                 DEFW #FFF9
-                DEFB #0F, #2C, #4C, 22, 44, 36, 36, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 8156) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 8156) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 8156) >> 8) & #FF, 22, 44, 36, 36, 0
                 DEFW #FFF5
                 DEFW #FFF5
-                DEFB #0F, #F4, #4F, 32, 16, 13, 52, 0
+                DEFB ((BATTLE_CURSOR_RAMG_BASE + 9124) >> 16) & #FF, (BATTLE_CURSOR_RAMG_BASE + 9124) & #FF, ((BATTLE_CURSOR_RAMG_BASE + 9124) >> 8) & #FF, 24, 42, 34, 39, 0
+                DEFW #FFF6
+                DEFW #FFF4
+                DEFB #0F, #E4, #53, 32, 16, 13, 52, 0
                 DEFW #FFFC
                 DEFW #FFF0
-                DEFB #0F, #F4, #51, 24, 48, 39, 39, 0
+                DEFB #0F, #E4, #55, 24, 48, 39, 39, 0
                 DEFW #FFF4
                 DEFW #FFF4
-                DEFB #0F, #74, #56, 8, 64, 52, 13, 0
+                DEFB #0F, #64, #5A, 8, 64, 52, 13, 0
                 DEFW #FFF0
                 DEFW #FFFC
-                DEFB #0F, #74, #58, 24, 48, 39, 39, 0
+                DEFB #0F, #64, #5C, 24, 48, 39, 39, 0
                 DEFW #FFF4
                 DEFW #FFF4
-                DEFB #0F, #F4, #5C, 32, 16, 13, 52, 0
+                DEFB #0F, #E4, #60, 32, 16, 13, 52, 0
                 DEFW #FFFC
                 DEFW #FFF0
-                DEFB #0F, #F4, #5E, 24, 48, 39, 39, 0
+                DEFB #0F, #E4, #62, 24, 48, 39, 39, 0
                 DEFW #FFF4
                 DEFW #FFF4
-                DEFB #0F, #74, #63, 8, 64, 52, 13, 0
+                DEFB #0F, #64, #67, 8, 64, 52, 13, 0
                 DEFW #FFF0
                 DEFW #FFFC
-                DEFB #0F, #74, #65, 24, 48, 39, 39, 0
+                DEFB #0F, #64, #69, 24, 48, 39, 39, 0
                 DEFW #FFF4
                 DEFW #FFF4
 
@@ -397,16 +401,16 @@ AdventureUI_DL:
                 DEFB #F4, #38, #0C, #01, #10, #20, #79, #07, #1A, #CE, #01, #08, #66, #1E, #00, #58
                 DEFB #00, #00, #00, #21, #00, #00, #00, #28, #00, #00, #00, #29
 AdventureUI_DL_SIZE EQU 892
-UIADV_ICONSDYN_RAMG     EQU #0FE050   ; мини-DL динамики списка (замок+маркер)
+UIADV_ICONSDYN_RAMG     EQU #0FE450   ; мини-DL динамики списка (замок+маркер)
 UIADV_ICONSDYN_SIZE     EQU 72
 
 ; --- Списки героев/замков (interface_icons.cpp): динамика UIADV-блока ---
 ; (пустые ячейки LOCATORS[2,3,4] и SCROLL вбейканы в фоновые полосы — 0 тактов/строку)
 ; LOCATORS замка: [9]=Knight castle, [15]=Knight town [lo,mid,hi,w,h]
 UIAdvLocatorsTab:
-                DEFB #00, #92, #0F, 46, 22  ; LOCATORS[9]
-                DEFB #F4, #95, #0F, 47, 22  ; LOCATORS[15]
-UIADV_SUNMOON_RAMG      EQU #0F9A00   ; 5 кадров фикс-слотами (кадр по дню)
+                DEFB #00, #96, #0F, 46, 22  ; LOCATORS[9]
+                DEFB #F4, #99, #0F, 47, 22  ; LOCATORS[15]
+UIADV_SUNMOON_RAMG      EQU #0F9E00   ; 5 кадров фикс-слотами (кадр по дню)
 UIADV_SUNMOON_SLOT      EQU 3600
 UIADV_SUNMOON_W         EQU 144
 UIADV_SUNMOON_H         EQU 25
@@ -586,7 +590,7 @@ Cursor_GlobalUpload:
                 LD   HL, #C000
                 LD   A, #0F
                 LD   DE, #4000
-                LD   BC, 10740
+                LD   BC, 11748
                 CALL FT.WriteMem
 .CurRestore     EQU $+1
                 LD   A, #00
@@ -599,13 +603,13 @@ UIAdv_Upload:
                 SetPage3 #BF
                 LD   HL, #C000
                 LD   A, #0F
-                LD   DE, #9200
+                LD   DE, #9600
                 LD   BC, 16384
                 CALL FT.WriteMem
                 SetPage3 #C0
                 LD   HL, #C000
                 LD   A, #0F
-                LD   DE, #D200
+                LD   DE, #D600
                 LD   BC, 3736
                 CALL FT.WriteMem
 .UARestore      EQU $+1
@@ -639,9 +643,9 @@ HeroAnim_StreamFrame:
                 LD   A, (HeroBufSel)              ; целевой = НЕВИДИМЫЙ буфер
                 OR   A
                 JR   NZ, .sftgtA
-                LD   HL, #7DD4         ; sel0 → грузить B
+                LD   HL, #81D4         ; sel0 → грузить B
                 JR   .sftgts
-.sftgtA:        LD   HL, #6A00         ; sel1 → грузить A
+.sftgtA:        LD   HL, #6E00         ; sel1 → грузить A
 .sftgts:        LD   (.SfDst), HL
                 GetPage3
                 LD   (.SfRestore), A

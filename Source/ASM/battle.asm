@@ -31,15 +31,15 @@ BattleUnitShots: DEFS BATTLE_UNIT_COUNT  ; ОСТАТОК выстрелов (_s
 BattleStartCnt:  DEFS BATTLE_UNIT_COUNT * 2 ; СНАПШОТ стартовых count (потери = старт − текущее;
                                              ;   Init не годится: армия защитника переопределяется монстром)
 ; --- ПКМ-попап ArmyInfo (Dialog::ArmyInfo ZERO): композит стримится в ОБЛАСТЬ ФИНАЛА ---
-ArmyInfoLoaded:  DEFB 0           ; что в области финала: 0=финал, 1=попап Peasant, 2=Archer
+ArmyInfoLoaded:  DEFB 0           ; scratch: 0=result, 1..4=ArmyInfo, 5=settings, 6..15=help, 16=action frames
 ArmyInfoModal:   DEFB 0           ; 0=ПКМ-hold (Dialog::ZERO) / 1=модалка с EXIT (Dialog::BUTTONS)
 ArmyInfoLatch:   DEFB 0           ; 1=открывший ЛКМ ещё зажат (не принимать клик по EXIT)
-ArmyInfoShow:    DEFB 0           ; попап показан: 0=нет, 1/2=тип+1 (пока ПКМ зажат — пауза боя)
+ArmyInfoShow:    DEFB 0           ; попап показан: 0=нет, 1..4=тип+1 (пока ПКМ зажат — пауза боя)
 BattleSettingsOpen: DEFB 0        ; окно настроек боя открыто (модальная пауза, openBattleOptionDialog)
 BattleSetOkHeld: DEFB 0           ; ЛКМ зажат над OKAY настроек (pressed-кадр + click по release)
-BattleHelpShow:  DEFB #FF         ; ПКМ-справка (Dialog::ZERO): #FF=нет, 0..2=кнопки, 3..8=опции настроек
+BattleHelpShow:  DEFB #FF         ; ПКМ-справка: #FF=нет, 0..2=панель, 3..8=settings, 9=result Okay
 ArmyInfoUnit:    DEFB 0           ; юнит попапа
-ArmyInfoType:    DEFB 0           ; его тип (0/1)
+ArmyInfoType:    DEFB 0           ; его roster-тип (0..3)
 ArmyInfoCnt:     DEFW 0           ; кэш динамики при открытии: count
 ArmyInfoHpl:     DEFW 0           ; Hit Points Left = hp-пул − (count−1)×maxHP
 ArmyInfoShot:    DEFB 0           ; Shots Left
@@ -48,8 +48,12 @@ BattleBestIdx:   DEFB 0           ; scratch Battle_NextTurn: лучший кан
 BattleBestSpd:   DEFB 0           ; scratch: его скорость
 BattleSideTmp:   DEFB 0           ; scratch Battle_SideAlive
 BattleAliveCnt:  DEFB 0           ; scratch: счётчик живых стороны
-BattleReach:     DEFS 99          ; достижимость клетки: 0=нет, 1..speed=дист, #FF=origin
-BattleReachEn:   DEFS 99          ; второй буфер: флуд ЗА ВРАГА (archerDecision, с игнором активного)
+; Battle and adventure are mutually exclusive. Reuse the resident adventure
+; path buffers (#4300..#4FFF, below Core entry #5000) for large battle worksets;
+; this keeps executable overlay code within its physical 16 KiB page.
+BATTLE_WORK_BASE EQU #4300
+BattleReach      EQU BATTLE_WORK_BASE              ; 99-byte speed-limited flood
+BattleReachEn    EQU BattleReach + 99               ; 99-byte full/enemy flood
 BattleReachSpd:  DEFB 0           ; scratch: speed юнита флуда
 BattleReachStep: DEFB 0           ; scratch: текущий шаг flood
 BattleReachSrc:  DEFB 0           ; scratch: значение-источник flood
@@ -57,7 +61,7 @@ BattleReachUnit: DEFB 0           ; параметр ReachEx: юнит флуд�
 BattleReachBufPtr: DEFW BattleReach ; параметр ReachEx: буфер результата
 BattleFindIgnore: DEFB #FF        ; FindUnitAtCell: игнорировать юнит с этим индексом (#FF=никого; UnitRemover)
 BattleRshCell:   DEFB 0           ; scratch: индекс клетки в рендере теней достижимости
-BattleStatusMsg: DEFB 0           ; статус-сообщение панели: 0=нет, 1..N (BattleStatusPreTab[idx-1])
+BattleStatusMsg: DEFB 0           ; 0=нет; 1..16=Move/Attack/Shoot/View ×4 типа; 17..19=кнопки
 BattleStatusIdx: DEFB 0           ; scratch: 0-based индекс сообщения в рендере
 BattleResult:    DEFB 0           ; итог боя: 0=идёт, 1=Victory (защ.выбит), 2=Defeat (атак.выбит)
 BattleRound:     DEFB 1           ; номер раунда (для "Turn N"); ++ при новом раунде в NextTurn
@@ -66,10 +70,6 @@ BattleAutoMode:  DEFB 0           ; 0=ручной (человек=side0, AI=sid
 BattleAISide:    DEFB 0           ; scratch: сторона активного (стабильно через MonsterStats_Read-пейджинг)
 BattleAIBestTgt: DEFB 0           ; scratch: лучшая цель (макс. угроза)
 BattleAIBestScore: DEFW 0         ; scratch: её угроза = evaluateThreatForUnit (getPotentialDamage÷distanceModifier)
-BattleAIBestCell: DEFB 0          ; scratch: лучшая клетка подхода (мили)
-BattleAIBestDist: DEFB 0          ; scratch: её dist² до цели
-BattleAITRow:    DEFB 0           ; scratch: ряд цели
-BattleAITCol:    DEFB 0           ; scratch: колонка цели
 ; --- scratch для Battle_EvalThreat (все slot3-чтения ДО MonsterStats_Read) ---
 BattleThrACell:  DEFB 0           ; клетка активного (защищающегося)
 BattleThrDef:    DEFB 0           ; защита активного
@@ -83,9 +83,8 @@ BattleThrESpd:   DEFB 0           ; speed врага (побочно из EvalTh
 ; --- scratch для Battle_AIPickApproach (мили: цель подхода = max(threat/dist), non-evader) ---
 BattleApprBestTgt:  DEFB #FF      ; лучший враг для подхода
 BattleApprBestThr:  DEFW 0        ; его threat
-BattleApprBestDist: DEFB 0        ; его dist (гекс-6)
+BattleApprBestDist: DEFB 0        ; его полная path-distance до свободного соседа цели
 BattleApprActSpd:   DEFB 0        ; speed активного (для non-evader теста)
-BattleApprActCell:  DEFB 0        ; клетка активного
 BattleApprPass:     DEFB 0        ; 1=только non-evaders, 2=все
 BattleApprCurThr:   DEFW 0        ; threat текущего кандидата
 BattleApprCurDist:  DEFB 0        ; dist текущего кандидата
@@ -103,11 +102,11 @@ BattleAnlIdx:       DEFB 0        ; scratch: индекс юнита
 BattleAnlN1:        DEFW 0        ; scratch: нормализованные 16-бит значения для пропорций
 BattleAnlN2:        DEFW 0
 ; --- кэши по юнитам (строятся один раз в Battle_AIBuildThreatCache — далее без пейджинга) ---
-BattleEnemyCache:   DEFS BATTLE_UNIT_COUNT       ; 1=живой враг активного
-BattleArcherCache:  DEFS BATTLE_UNIT_COUNT       ; 1=стрелок (shots>0)
-BattleCellCache:    DEFS BATTLE_UNIT_COUNT       ; клетка юнита
-BattleSpdCache:     DEFS BATTLE_UNIT_COUNT       ; speed юнита (живым; archerDecision)
-BattleThreatCache:  DEFS BATTLE_UNIT_COUNT * 2   ; threat (16-бит) = evaluateThreatForUnit
+BattleEnemyCache   EQU BattleReachEn + 99
+BattleArcherCache  EQU BattleEnemyCache + BATTLE_UNIT_COUNT
+BattleCellCache    EQU BattleArcherCache + BATTLE_UNIT_COUNT
+BattleSpdCache     EQU BattleCellCache + BATTLE_UNIT_COUNT
+BattleThreatCache  EQU BattleSpdCache + BATTLE_UNIT_COUNT
 ; --- scratch archerDecision (кайтинг стрелка, ai_battle.cpp:1172) ---
 BattleArcMySpd:     DEFB 0        ; speed активного стрелка
 BattleArcCur:       DEFB 0        ; его клетка
@@ -125,7 +124,9 @@ BattleArcPot:       DEFW 0        ; scratch potDmg
 ; --- scratch getMeleeBestOutcome (offense §1; фильтры — для Defense) ---
 BattleMBOEnMask:    DEFB #FF      ; фильтр: битовая маска допущенных врагов (бит i = юнит i); #FF=все
 BattleMBOZoneOnly:  DEFB 0        ; фильтр: 1=клетка атаки только в СВОЕЙ защищённой половине
-BattleMBOFound:     DEFB 0        ; найдена ли атакуемая-в-ход цель
+BattleMBOFull:      DEFB 0        ; 1=full Reach; 2=только DefBestCover (Sprite no-retaliation attack)
+BattleMBOFound:     DEFB 0        ; 0=нет, 1=future position, 2=canAttackImmediately
+BattleMBOCurImm:    DEFB 0        ; статус текущей клетки: 1=future, 2=immediate
 BattleMBOTgt:       DEFB #FF      ; лучшая цель
 BattleMBOCell:      DEFB #FF      ; клетка атаки (откуда бить)
 BattleMBOPV:        DEFW 0        ; positionValue лучшей
@@ -157,18 +158,20 @@ BattleDefCoverD:    DEFB 0        ; дистанция до cover-клетки (
 BattleDefEIdx:      DEFB 0        ; scratch: индекс врага во вложенных циклах
 ; --- scratch Battle_AICautiousStop (findOptimalPositionForSubsequentAttack :351) ---
 BattleCautLen:      DEFB 0        ; длина пути (шагов, ≤12)
-BattleCautPath:     DEFS 12       ; клетки пути: [0]=dest … [len-1]=первый шаг от origin
-BattleCautThr:      DEFS 12*2     ; threat16 шага = Σ угроз врагов, достающих соседей клетки
+BattleCautPath      EQU BattleThreatCache + BATTLE_UNIT_COUNT * 2
+BattleCautThr       EQU BattleCautPath + 12
+BATTLE_WORK_END     EQU BattleCautThr + 12 * 2
+                ASSERT BATTLE_WORK_END < #5000
+                ASSERT BATTLE_EVENT_CACHE >= BATTLE_WORK_END
+                ASSERT BATTLE_EVENT_CACHE + BATTLE_EVENT_CACHE_LEN < #5000
 BattleCautEIdx:     DEFB 0        ; scratch: индекс врага
 BattleCautStep:     DEFB 0        ; scratch: индекс шага пути
-BattleCautTmp:      DEFB 0        ; scratch: клетка-родитель при реконструкции
 BattleCautMin:      DEFW 0        ; scratch: минимальная угроза при выборе
 ; приоритет направлений прикрытия (castle_dialog… нет: ai_battle.cpp:1800-1806, не-wide):
 ; side0 (смотрит вправо): R,TR,BR,TL,BL,L; side1 (reflect): L,TL,BL,TR,BR,R. Индексы BattleAdjTab {TL,TR,L,R,BL,BR}.
 BattleDefPrioS0:    DEFB 3,1,5,0,4,2
 BattleDefPrioS1:    DEFB 2,0,4,1,5,3
 BATTLE_AI_GATE_MASK EQU %00011111 ; ход AI раз в 32 кадра (~0.6с) — бой видно
-BATTLE_AI_MAX_ROUND EQU 60        ; страховка от зависания авто-боя (fheroes2: лимит ходов → auto-resolve)
 ; Зона кнопки Auto = спрайт TEXTBAR[4] @ (0,443) 49×18 (панель боя). Ниже неё — кнопка
 ; Settings TEXTBAR[6] @ (0,461) 49×19 (зоны НЕ пересекаются!).
 BATTLE_AUTO_X0   EQU 0
@@ -188,11 +191,8 @@ BattleEvtDmg:    DEFW 0           ; нанесённый урон (число в
 BattleEvtKill:   DEFW 0           ; убито бойцов цели (0 = без клаузы « N def perish.»)
 BattleEvtDef:    DEFB 0           ; вариант цели (type×2 + (killed==1)) → BattleEvtPerishTab
 BattleEvtOldCnt: DEFW 0           ; счётчик цели ДО удара (killed = old − new)
-BattleEvtTotW:   DEFB 0           ; scratch: суммарная нативная ширина строки (для центровки)
 BattleWinTextPtr: DEFW 0          ; scratch: курсор по BattleWinTextTab (рендер надписей окна)
-BattleCasK0:     DEFW 0           ; scratch: убито type0 (Peasant) на стороне (Battle_CountKilled)
-BattleCasK1:     DEFW 0           ; scratch: убито type1 (Archer) на стороне
-BattleCasW:      DEFB 0           ; scratch: ширина блока строки потерь (px, для центровки)
+BattleCasW:      DEFB 0           ; result-only scratch: occupied count / digit width
 ; --- ★АНИМАЦИЯ ПО ОРИГИНАЛУ (BIN <MON>_FRM: кадры/тайминги fheroes2, BattleSpeed=4) ---
 BattleAnimSlot:  DEFB 0           ; слот кадра текущего юнита (индекс в BattleFrameDL/OfsTab)
 BattleTmpVar:    DEFB 0           ; вариант (type*2+side) для эмита спрайта/вершины
@@ -203,12 +203,14 @@ BattleCorpsePass: DEFB 0          ; 1 = проход рендера ТРУПОВ
 BattleMoveActive: DEFB 0          ; 1 = идёт анимация движения (ход AI ждёт её окончания)
 BattleMoveUnit:  DEFB 0           ; индекс движущегося юнита
 BattleMoveDestCell: DEFB 0        ; клетка назначения (ставится по завершении)
-BattleMoveProg:  DEFB 0           ; тиков с начала движения
-BattleMoveSteps: DEFB 0           ; всего тиков = max(|dx|,|dy|)/BATTLE_MOVE_VEL (пропорц. дистанции,
-                                  ;   465мс/клетку как BIN moveSpeed)
-BattleMoveCurX:  DEFW 0           ; интерполируемый ЯКОРЬ движущегося юнита (vertex 1/16px)
+BattleMoveProg:  DEFB 0           ; тик внутри текущей клетки/фазы flight
+BattleMoveSteps: DEFB 0           ; длительность текущего шага/фазы
+BattleMovePhase: DEFB 0           ; 0=ground, 1=Sprite takeoff, 2=cruise, 3=landing
+BattleActionFacing: DEFB 0        ; 0=вправо, 1=влево для движущегося/атакующего
+BattleMovePathIdx EQU BattleCautStep ; action-time reuse: BattleCautPath[len-1..0]
+BattleMoveCurX:  DEFW 0           ; ground: source anchor; flight: current segment start
 BattleMoveCurY:  DEFW 0
-BattleMoveStepX: DEFW 0           ; шаг/тик = (to−from)/steps (знаковый)
+BattleMoveStepX: DEFW 0           ; ground: target anchor; flight: current segment end
 BattleMoveStepY: DEFW 0
 BattleMoveSrcCell: DEFB 0         ; клетка-источник движения (для строки «Moved …: from [src] to [dst].»)
 BattlePendAttack: DEFB 0          ; 1 = после движения проверить соседство и атаковать BattleTargetUnit
@@ -217,8 +219,11 @@ BattleAtkUnit:   DEFB 0           ; индекс атакующего (игра�
 BattleAtkProg:   DEFB 0           ; тиков с начала атаки
 BattleAtkHit:    DEFB 0           ; 0 = урон ещё не применён в этой анимации
 BattleAtkShoot:  DEFB 0           ; 1 = анимация ВЫСТРЕЛА (SHOOT2/END), 0 = мили (ATTACK2/END)
+BattleAtkGroup:  DEFB 0           ; exact ATTACK/SHOOT top/front/bottom main-group
+BattleAtkDir:    DEFB 1           ; 0=top, 1=front, 2=bottom
 BattleAtkPeak:   DEFB 0           ; тик контакта (= конец мейн-фазы, BattleAtkTimTab)
 BattleAtkTotal:  DEFB 0           ; тик конца анимации (мейн+END)
+BattleRetalPhase: DEFB 0          ; 0=первичная атака, 1=идёт полная анимация ответки
 BattleDeathActive: DEFB 0         ; идёт анимация смерти отряда
 BattleDeathUnit: DEFB 0           ; индекс умирающего (играет DEATH-кадры, потом ЛЕЖИТ трупом)
 BattleDeathProg: DEFB 0           ; прогресс анимации смерти
@@ -233,25 +238,54 @@ BattleWinceTotal: DEFB 0          ; тик конца (BattleWinceTimTab[тип]
 ;     idle-вариант по вероятностям priorities, потом снова STATIC) ---
 BattleIdleGrp:   DEFS BATTLE_UNIT_COUNT   ; 0=STATIC / 1..3=играет IDLE-вариант (коды групп!)
 BattleIdleIdx:   DEFS BATTLE_UNIT_COUNT   ; индекс кадра в последовательности
-BattleIdleTick:  DEFS BATTLE_UNIT_COUNT   ; тики до следующего кадра (BATTLE_ANIM_TICKS)
-BattleIdleWait:  DEFS BATTLE_UNIT_COUNT * 2 ; DEFW: тики STATIC до следующего idle-варианта
+BattleIdleTick:  DEFS BATTLE_UNIT_COUNT   ; shared: pollTick, contourTick, visualSeed16
+BattleIdleWait:  DEFS BATTLE_UNIT_COUNT * 2 ; DEFW milliseconds to the next IDLE start
 BattleIdleCur:   DEFB 0           ; счётчик юнита в фоновом тике
-BattleRndSeed:   DEFB #A5         ; 8-бит LFSR (Battle_Rand8)
-; --- СТРЕЛА лучника (faithful ICN::ARCH_MSL; RedrawMissileAnimation): BattleArrowSteps тиков
-;     полёта до пика (32 @ speed4; в наборе BattleSpeedSets — generated_battle.inc) ---
+BattleRndSeed:   DEFB 0           ; contour colour cycle 0..7
+BattleIdlePollTick EQU BattleIdleTick
+BattleContourTick  EQU BattleIdleTick + 1
+BattleVisualSeed   EQU BattleIdleTick + 2
+BattleContourCycle EQU BattleRndSeed
+; --- СТРЕЛА лучника (ICN::ARCH_MSL; RedrawMissileAnimation): 9 углов,
+;     точки getLinePoints с паузой BattleMissileTick (40ms @ speed4). ---
 BattleArrowActive: DEFB 0         ; 1 = стрела в полёте (только дальний выстрел, WasMelee==0)
-BattleArrowPend: DEFB 0           ; 1 = запуск стрелы запланирован на тик BattleArrowLaunch
-BattleArrowLaunch: DEFB 0         ; тик запуска (= пик − полёт; долетает точно к урону)
-BattleArrowProg: DEFB 0           ; прогресс 0..BattleArrowSteps
-BattleArrowDir:  DEFB 0           ; 0 = вправо (атакующий side0) / 1 = влево (зеркало) → BattleArrowSrcTab
+BattleArrowPend: DEFB 0           ; 1 = SHOOT main ещё не дошёл до projectile-фазы
+BattleArrowTick: DEFB 0           ; счётчик 20.48ms-тиков до следующей точки
+BattleArrowProg: DEFB 0           ; номер текущей видимой точки (1..steps)
+BattleArrowSteps: DEFB 0          ; число intervalsBetweenPointsCount
+BattleArrowDir:  DEFB 0           ; ARCH_MSL запись = angleFrame*2 + side (0..17)
+BattleArrowSign: DEFB 0           ; 0=цель выше, 1=ниже (для angle/direction)
 BattleArrowCurX: DEFW 0           ; интерполир. позиция стрелы (vertex 1/16px)
 BattleArrowCurY: DEFW 0
 BattleArrowEndX: DEFW 0           ; цель (для расчёта шага)
 BattleArrowEndY: DEFW 0
-BattleArrowStepX: DEFW 0          ; шаг/тик = (end−start)/steps
+BattleArrowStepX: DEFW 0          ; DDA signed quotient (end−start)/steps
 BattleArrowStepY: DEFW 0
-BATTLE_EVT_Y    EQU 448 * 256 / 10  ; физ-Y верхней строки статуса (логич 448 ×1.6), vertex 1/16px
-BATTLE_HOVER_Y  EQU 465 * 256 / 10  ; физ-Y НИЖНЕЙ строки (hover-подсказки, как BattleStatusVertTab)
+BattleArrowDistSq: DEFB 0,0,0     ; 24-bit squared physical distance for getLinePoints count
+BattleArrowStepLen: DEFB 0        ; max(rendered missile width, 25*1.6) in physical px
+BattleArrowThreshold: DEFW 0      ; next rounded-distance boundary in physical px
+; Once Battle_LineCalcSteps returns, its six scratch bytes become the exact
+; quotient/remainder DDA state used by both Archer missiles and Sprite flight.
+BattleLineRemX  EQU BattleArrowDistSq
+BattleLineRemY  EQU BattleArrowDistSq + 1
+BattleLineErrX  EQU BattleArrowDistSq + 2
+BattleLineErrY  EQU BattleArrowStepLen
+BattleLineSigns EQU BattleArrowThreshold            ; bit0=X negative, bit1=Y negative
+; Result-dialog state reuses missile scratch after BattleResult becomes non-zero.
+; No battle action can coexist with the modal summary.
+BattleResultAnimBuf   EQU BattleArrowActive          ; currently displayed ping-pong buffer (0/1)
+BattleResultInput     EQU BattleArrowPend            ; 0=wait release,1=armed,2=OK capture,3=ignored hold
+BattleResultAnimTickC EQU BattleArrowTick            ; display ticks to the next 75-ms boundary
+BattleResultAnimFrame EQU BattleArrowProg            ; flat frame: win 0..19, loss 20..100
+BattleResultAnimPhase EQU BattleArrowSteps           ; cadence phase 0..2 plus bit7=duplicate initial frame
+BattleResultFadeTick  EQU BattleArrowSign            ; final-arena fade; missile state is dead under result modal
+BATTLE_EVT_Y    EQU 447 * 256 / 10  ; Status::_upperText: status.y + 4
+BATTLE_HOVER_Y  EQU 463 * 256 / 10  ; Status::_lowerText: y + upperBackground.height
+BATTLE_STATUS_MOVE_BASE   EQU 1
+BATTLE_STATUS_ATTACK_BASE EQU 5
+BATTLE_STATUS_SHOOT_BASE  EQU 9
+BATTLE_STATUS_VIEW_BASE   EQU 13
+BATTLE_STATUS_BUTTON_BASE EQU 17
 
 ; Вход в бой (через Battle_Enter_Tramp; чёрный кадр уже показан трамплином).
 Battle_Enter:
@@ -265,6 +299,16 @@ Battle_Enter:
                 LD   DE, BattleUnitState
                 LD   BC, BATTLE_UNIT_COUNT * BATTLE_UNIT_STATE_SIZE
                 LDIR
+                ; Первые два стека атакующего берём из сохранённой армии героя.
+                ; Без снимка остаётся штатная инициализация Peasant×40, Archer×4.
+                CALL GState_Fetch
+                OR   A
+                JR   Z, .hero_army_ready
+                LD   HL, (TownStateBuf + GSTATE_OFS_HERO0_CNT)
+                LD   (BattleUnitState + 3), HL
+                LD   HL, (TownStateBuf + GSTATE_OFS_HERO1_CNT)
+                LD   (BattleUnitState + BATTLE_UNIT_STATE_SIZE + 3), HL
+.hero_army_ready:
                 ; --- армия защитника = БРОДЯЧИЙ МОНСТР карты (EngagedMonIdx≠#FF): ОДИН стек
                 ;     (id,count из MapMonsterTab) на центр. клетке; второй слот пуст. #FF → Init. ---
                 LD   A, (EngagedMonIdx)
@@ -323,12 +367,17 @@ Battle_Enter:
                 LD   (BattleEvtActive), A         ; строки событий ещё нет
                 LD   (BattleMoveActive), A        ; анимация движения не идёт
                 LD   (BattleAtkActive), A         ; анимация атаки не идёт
+                LD   (BattleRetalPhase), A        ; ответка не идёт
                 LD   (BattleDeathActive), A       ; анимация смерти не идёт
                 LD   (BattleDeathPend), A
                 LD   (BattleArrowActive), A       ; стрела не летит
+                LD   (BattleDeathThisRound), A    ; счётчик stalemate пока не видел потерь
+                LD   (BattleNoDeathRound), A      ; первый auto side0 снимет baseline
                 CALL Battle_InitIdle              ; ★per-юнит idle + LFSR + wince сброс (портит A!)
                 LD   A, 1
                 LD   (BattleRound), A             ; раунд 1
+                LD   A, 50
+                LD   (BattleNoDeathLeft), A       ; OpenHMM2 MAX_TURNS_WITHOUT_DEATHS
                 CALL Battle_InitHP                ; hp-пул каждого отряда = count×maxHP (по оригиналу)
                 CALL Battle_InitShots             ; _shotsLeft каждого отряда = базовые shots (#91)
                 XOR  A
@@ -340,9 +389,17 @@ Battle_Enter:
                 LD   (BattleSetOkHeld), A
                 LD   A, #FF
                 LD   (BattleHelpShow), A          ; ПКМ-справка скрыта
+                LD   (BattleLastSide), A          ; tie первого хода предпочитает атакующего
+                LD   HL, #1DA5
+                LD   (BattleCombatSeed), HL       ; RNG боя не зависит от idle/ожидания игрока
                 CALL Battle_NextTurn              ; первый ход = самый быстрый отряд (speed из #91)
-                CALL Battle_LoadFromPak           ; стрим HMM2BATL.PAK → RAM_G[0]
-                RET
+                LD   HL, GDBattleEventCache       ; immutable UI descriptors -> lower-RAM battle cache
+                LD   DE, BATTLE_EVENT_CACHE
+                LD   C, 0                         ; Battle_GDCopy: zero wraps after exactly 256 bytes
+                CALL Battle_GDCopy
+                LD   C, BATTLE_EVENT_CACHE_LEN - 256
+                CALL Battle_GDCopy
+                JP   Battle_LoadFromPak           ; стрим HMM2BATL.PAK → RAM_G[0]
 
 ; Передать ход следующему отряду: среди ЖИВЫХ и не-ходивших — с макс.скоростью (#91);
 ; если таких нет — новый раунд (сбросить «ходил») и повторить. Ставит BattleActiveUnit + «ходил».
@@ -351,36 +408,59 @@ Battle_NextTurn:
                 LD   (BattleBestIdx), A
                 XOR  A
                 LD   (BattleBestSpd), A
+                LD   A, (BattleLastSide)            ; preferred = opposite(last), #FF -> side0
+                INC  A
+                AND  1
+                LD   (BattleSideTmp), A
                 LD   C, 0                          ; индекс
 .nloop:         LD   A, C
                 CALL Battle_UnitAddr              ; HL=&type (C сохраняется)
                 INC  HL
-                INC  HL
-                INC  HL                           ; &count_lo
+                INC  HL                            ; &side
+                LD   D, (HL)                       ; сторона кандидата
+                INC  HL                            ; &count_lo
                 LD   A, (HL)
                 INC  HL
                 OR   (HL)                          ; count_lo|count_hi
                 JR   Z, .nnext                     ; мёртв
-                LD   A, C                          ; не ходил?
+                PUSH DE                            ; сохранить сторону кандидата
                 LD   HL, BattleActed
-                LD   E, A
+                LD   E, C
                 LD   D, 0
                 ADD  HL, DE
                 LD   A, (HL)
+                POP  DE
                 OR   A
                 JR   NZ, .nnext                    ; уже ходил
                 LD   A, C                          ; скорость кандидата
                 PUSH BC
+                PUSH DE
                 CALL Battle_UnitSpeed             ; A=speed (портит BC)
+                POP  DE
                 POP  BC
                 LD   B, A
+                OR   A
+                JR   Z, .nnext                    ; OpenHMM2: STANDING(speed0) не получает ход
+                LD   A, (BattleBestIdx)
+                CP   #FF
+                JR   Z, .ntake                     ; первый живой кандидат
                 LD   A, (BattleBestSpd)
                 CP   B
-                JR   NC, .nnext                    ; текущий лучший >= → пропуск
+                JR   C, .ntake                     ; кандидат быстрее
+                JR   NZ, .nnext                    ; кандидат медленнее
+                LD   A, (BattleSideTmp)             ; равная скорость: противоположная last сторона
+                CP   D
+                JR   NZ, .nnext
+                LD   A, (BattleAliveCnt)            ; но внутри стороны оставить первый стек
+                CP   D
+                JR   Z, .nnext
+.ntake:
                 LD   A, B
                 LD   (BattleBestSpd), A
                 LD   A, C
                 LD   (BattleBestIdx), A
+                LD   A, D
+                LD   (BattleAliveCnt), A
 .nnext:         INC  C
                 LD   A, C
                 CP   BATTLE_UNIT_COUNT
@@ -389,6 +469,9 @@ Battle_NextTurn:
                 CP   #FF
                 JR   Z, .newround                  ; все живые отходили → новый раунд
                 LD   (BattleActiveUnit), A
+                LD   A, (BattleAliveCnt)
+                LD   (BattleLastSide), A
+                LD   A, (BattleActiveUnit)
                 LD   HL, BattleActed               ; пометить «ходил»
                 LD   E, A
                 LD   D, 0
@@ -403,7 +486,7 @@ Battle_NextTurn:
 .nrclr:         LD   (HL), 0
                 INC  HL
                 DJNZ .nrclr
-                JR   .retry
+                JP   .retry
 
 ; A=индекс → A=скорость отряда (MonsterStatBuf+6 из #91). Портит BC,DE,HL.
 Battle_UnitSpeed:
@@ -462,10 +545,12 @@ Battle_CheckEnd:
                 RET
 .win:           LD   A, 1
                 LD   (BattleResult), A
+                CALL Battle_ResultFadeInit
                 XOR  A
                 RET
 .lose:          LD   A, 2
                 LD   (BattleResult), A
+                CALL Battle_ResultFadeInit
                 XOR  A
                 RET
 
@@ -486,8 +571,7 @@ Battle_LoadFromPak:
                 LD   B, BATTLE_BODY_SECTOR
                 CALL Loader_ReadSectors
                 LD   BC, BATTLE_PAYLOAD_SECTORS   ; стрим payload → RAM_G[0]
-                CALL Loader_StreamToRamG
-                RET
+                JP   Loader_StreamToRamG
 
 ; Открыть ПКМ-попап ArmyInfo для (ArmyInfoUnit): кэш динамики (count/HP Left/Shots Left) +
 ; стрим композита типа в ОБЛАСТЬ ФИНАЛА (если там не он) + показать. Портит всё.
@@ -495,7 +579,7 @@ Battle_ArmyInfoOpen:
                 LD   A, (ArmyInfoUnit)              ; ---- кэш динамики (до пейджинга) ----
                 CALL Battle_UnitAddr
                 LD   A, (HL)
-                LD   (ArmyInfoType), A              ; тип (0/1)
+                LD   (ArmyInfoType), A              ; roster-тип (0..3)
                 INC  HL
                 INC  HL
                 INC  HL
@@ -537,7 +621,7 @@ Battle_ArmyInfoOpen:
 .hplw:          LD   (ArmyInfoHpl), HL
                 ; ---- нужный композит уже в области? ----
                 LD   A, (ArmyInfoType)
-                INC  A                              ; 1/2
+                INC  A                              ; 1..4 = type+1
                 LD   B, A
                 LD   A, (ArmyInfoLoaded)
                 CP   B
@@ -562,34 +646,22 @@ Battle_ArmyInfoOpen:
                 LD   (ArmyInfoShow), A
                 RET
 
-; NZ если мышь в зоне кнопки EXIT модального ArmyInfo (лог. коорд.). Портит A,DE,HL.
+; NZ если мышь в зоне кнопки EXIT модального ArmyInfo (лог. коорд.).
+BattleAIExitRect:
+                DEFW AIEXIT_X0, AIEXIT_X1, AIEXIT_Y0, AIEXIT_Y1
 Battle_AIExitHit:
-                CALL Input_MouseX
-                LD   DE, AIEXIT_X0
-                OR   A
-                SBC  HL, DE
-                JR   C, .no
-                LD   DE, AIEXIT_X1 - AIEXIT_X0
-                OR   A
-                SBC  HL, DE
-                JR   NC, .no
-                CALL Input_MouseY
-                LD   DE, AIEXIT_Y0
-                OR   A
-                SBC  HL, DE
-                JR   C, .no
-                LD   DE, AIEXIT_Y1 - AIEXIT_Y0
-                OR   A
-                SBC  HL, DE
-                JR   NC, .no
-                LD   A, 1
-                OR   A
-                RET
-.no:            XOR  A
-                RET
+                LD   HL, BattleAIExitRect
+                JP   Battle_MouseInRect4
 
 ; Общий стрим в ОБЛАСТЬ ФИНАЛА: HL=сектор в PAK, BC=сектора. Портит всё (Loader клоберит IX).
 Battle_StreamWinArea:
+                LD   DE, BATTLE_WIN_DLG_RAMG & #FFFF
+                LD   A, BATTLE_WIN_DLG_RAMG >> 16
+; Общий стрим в произвольную область RAM_G.
+; IN: HL=сектор PAK, BC=число секторов, A:DE=адрес RAM_G.
+Battle_StreamRamG:
+                PUSH AF
+                PUSH DE
                 PUSH BC
                 PUSH HL
                 LD   HL, BattlePakName
@@ -603,9 +675,10 @@ Battle_StreamWinArea:
                 POP  HL
                 CALL Loader_SeekSector
                 POP  BC
-                LD   DE, BATTLE_WIN_DLG_RAMG & #FFFF
-                LD   A, BATTLE_WIN_DLG_RAMG >> 16
-                JP   Loader_StreamToRamGAt
+                POP  DE
+                POP  AF
+                CALL Loader_StreamToRamGAtLive
+                JP   Input_Poll                    ; сохранить PS/2 и сдвинуть виртуальный курсор
 
 ; Вернуть ФИНАЛЬНОЕ ОКНО в его область (рестрим куска payload по сектору WINDLG_SEC) —
 ; зовётся из .result_wait, когда область занята попапом. Портит всё.
@@ -616,6 +689,147 @@ Battle_RestoreWinDlg:
                 XOR  A
                 LD   (ArmyInfoLoaded), A            ; в области снова финал
                 LD   (ArmyInfoShow), A
+                RET
+
+; Показать кадр результата 223x125. A = плоский индекс, BattleResultAnimBuf
+; выбирает ping-pong RAM_G. Последовательность кэшируется в ОЗУ ZX-Evo
+; отдельным оверлеем #90; SD читается один раз на последовательность, а не кадр.
+Battle_ResultStreamFrame:
+                LD   (BattleResultAnimFrame), A
+                LD   E, A                           ; E = плоский индекс для cache-overlay
+                LD   A, (BattleResultAnimBuf)
+                AND  1
+                LD   D, A                           ; D.bit0 = ping-pong RAM_G
+                LD   A, (BattleResultAnimPhase)
+                AND  #80                            ; первый кадр после Adventure обязан обновить кэш
+                OR   D
+                LD   D, A
+                LD   B, HMM2_RESULT_CACHE_PAGE
+                LD   HL, BattleResultCache_StreamFrame
+                JP   Scene_RunOvl
+
+; FadeArena: palette transform id 5, applied cumulatively in five stages over
+; 300 ms. Stage 1 is installed immediately, matching passCustomAnimationDelay.
+; All addresses are in RAM_G bank 0, so patching the low word of PALETTE_SOURCE
+; is sufficient. The generated base has low byte #60 and end low byte #00.
+Battle_ResultFadeInit:
+                LD   A, BATTLE_RESULT_FADE_STEP_TICKS
+                LD   (BattleResultFadeTick), A
+                LD   HL, BATTLE_RESULT_FADE_PAL_RAMG & #FFFF
+Battle_ResultFadeStore:
+                LD   (Battle_DL_PaletteSource), HL
+                LD   (Battle_Units_PaletteSource), HL
+                INC  H                             ; compact status palette follows arena +512
+                INC  H
+                LD   (Battle_Status_PaletteSource), HL
+                RET
+
+Battle_ResultFadeTickFn:
+                LD   HL, BattleResultFadeTick
+                DEC  (HL)
+                RET  NZ
+                LD   HL, (Battle_DL_PaletteSource)
+                LD   DE, BATTLE_RESULT_FADE_STAGE_STRIDE
+                ADD  HL, DE
+                LD   A, L
+                OR   A                             ; only base + 5*stride has low byte zero
+                JR   Z, .done
+                LD   A, BATTLE_RESULT_FADE_STEP_TICKS
+                LD   (BattleResultFadeTick), A
+                JR   Battle_ResultFadeStore
+.done:          CALL Battle_ResultAnimInit
+                XOR  A                             ; caller proceeds into result FSM on this tick
+                RET
+
+; Enter DialogBattleSummary. OpenHMM2 setupAnimation displays visible frame 1
+; immediately, then displays that same frame once more on the first 75-ms tick.
+Battle_ResultAnimInit:
+                LD   A, (ArmyInfoLoaded)            ; action/modal scratch may cover the dialog
+                OR   A
+                CALL NZ, Battle_RestoreWinDlg
+                XOR  A
+                LD   (BattleResultAnimBuf), A
+                LD   (BattleResultInput), A          ; require release of the killing click
+                LD   A, 5                         ; completion tick immediately decrements this to exact initial 4
+                LD   (BattleResultAnimTickC), A
+                LD   A, #81                         ; bit7=repeat; phase makes first two holds 4+3 ticks
+                LD   (BattleResultAnimPhase), A
+                LD   A, (BattleResult)
+                CP   2
+                LD   A, BATTLE_RESULT_VICTORY_BASE
+                JR   NZ, .first
+                LD   A, BATTLE_RESULT_LOSS_BASE
+.first:         JP   Battle_ResultStreamFrame
+
+; Reload a 75-ms cadence on a 48.828-Hz display. 4,4,3 ticks average 75.09 ms,
+; the closest stable integer schedule; bit7 (initial-frame repeat) is preserved.
+Battle_ResultReloadDelay:
+                LD   A, (BattleResultAnimPhase)
+                LD   B, A
+                AND  3
+                INC  A
+                CP   3
+                JR   C, .phaseok
+                XOR  A
+.phaseok:       LD   C, A
+                LD   A, B
+                AND  #80
+                OR   C
+                LD   (BattleResultAnimPhase), A
+                LD   A, C
+                CP   2
+                LD   A, 4
+                JR   NZ, .delay
+                DEC  A                              ; every third interval is 3 ticks
+.delay:         LD   (BattleResultAnimTickC), A
+                RET
+
+; Advance the exact flat sequence: WINCMBT 1..20 loop, or CMBTLOS1 1..30 ->
+; CMBTLOS2 1..29 -> CMBTLOS3 1..22 loop. Called on every battle display update.
+Battle_ResultAnimTick:
+                LD   A, (BattleResultAnimTickC)
+                DEC  A
+                LD   (BattleResultAnimTickC), A
+                RET  NZ
+                CALL Battle_ResultReloadDelay
+                LD   A, (BattleResultAnimPhase)
+                BIT  7, A
+                JR   Z, .advance
+                RES  7, A                           ; setup's frame 1 is repeated at first deadline
+                LD   (BattleResultAnimPhase), A
+                RET
+.advance:       LD   A, (BattleResultAnimFrame)
+                INC  A
+                LD   B, A
+                LD   A, (BattleResult)
+                CP   2
+                LD   A, B
+                JR   Z, .loss
+                CP   BATTLE_RESULT_VICTORY_END
+                JR   C, .store
+                LD   A, BATTLE_RESULT_VICTORY_BASE
+                JR   .store
+.loss:          CP   BATTLE_RESULT_ANIM_COUNT
+                JR   C, .store
+                LD   A, BATTLE_RESULT_LOSS_LOOP_BASE
+.store:         LD   B, A
+                LD   A, (BattleResultAnimBuf)
+                XOR  1
+                LD   (BattleResultAnimBuf), A
+                LD   A, B
+                JP   Battle_ResultStreamFrame
+
+; Ensure the shared modal/result scratch contains all non-resident top/bottom
+; attack and shoot frames. Called only before such an action starts.
+Battle_EnsureActionCache:
+                LD   A, (ArmyInfoLoaded)
+                CP   BATTLE_ACTION_CACHE_CODE
+                RET  Z
+                LD   HL, BATTLE_ACTION_SEC
+                LD   BC, BATTLE_ACTION_SECTORS
+                CALL Battle_StreamWinArea
+                LD   A, BATTLE_ACTION_CACHE_CODE
+                LD   (ArmyInfoLoaded), A
                 RET
 
 ; ============================================================================
@@ -672,17 +886,20 @@ Battle_SetSpeedHit:                                 ; зона опции Speed 
 Battle_SetOkHit:                                    ; зона кнопки OKAY
                 LD   HL, BattleSetOkRect
                 JR   Battle_MouseInRect4
+Battle_ResultOkHit:                                 ; единственная зона закрытия result-dialog
+                LD   HL, BattleResultOkRect
+                JR   Battle_MouseInRect4
 
 ; Открыть окно настроек: стрим композита в область финала (если она занята другим) + флаг.
 ; Портит всё (ЛОВУШКА: Loader клоберит IX).
 Battle_SettingsOpen:
                 LD   A, (ArmyInfoLoaded)
-                CP   3                               ; 3 = в области уже композит настроек
+                CP   5                               ; 5 = settings (1..4 заняты ArmyInfo типов)
                 JR   Z, .shw
                 LD   HL, SETTINGS_SEC
                 LD   BC, SETTINGS_SECTORS
                 CALL Battle_StreamWinArea
-                LD   A, 3
+                LD   A, 5
                 LD   (ArmyInfoLoaded), A
 .shw:           LD   A, 1
                 LD   (BattleSettingsOpen), A
@@ -691,11 +908,11 @@ Battle_SettingsOpen:
                 RET
 
 ; --- ПКМ-справки (showStandardTextMessage, Dialog::ZERO — показ пока ПКМ зажат) ---
-; A=индекс окна (0..8) → стрим композита в область финала (если не он там) + показать.
+; A=индекс окна (0..9) → стрим композита в область финала (если не он там) + показать.
 ; Портит всё (Loader клоберит IX).
 Battle_HelpOpen:
                 LD   C, A
-                ADD  A, 4                            ; код области = 4+idx
+                ADD  A, 6                            ; 6..15 = help0..9; action cache = 16
                 LD   HL, ArmyInfoLoaded
                 CP   (HL)
                 JR   Z, .shw
@@ -828,13 +1045,10 @@ Battle_SettingsUpdate:
 ; Опрос боя: клик ЛКМ (после отпускания входного) → выход. OUT: A=1 если запрошен выход
 ; (резидентный Battle_Update_Tramp по A=1 зовёт Adventure_Enter — slot3-edge).
 Battle_Update:
-                CALL Battle_AnimBgTick            ; фоновые анимации: wince + per-юнит idle
-                CALL Battle_ComputeHover          ; обновить наведённую гекс-ячейку (подсветка)
                 LD   A, (BattleResult)             ; бой окончен? → показываем итог, выход по клику
                 OR   A
                 JP   NZ, .result_wait
-                CALL Battle_ComputeReachable      ; достижимые клетки активного (тень + статус)
-                CALL Battle_ComputeStatus         ; статус-подсказка по hover (Move/Attack/Shoot/Turn)
+                CALL Battle_AnimBgTick            ; idle/wince не тикают под result-modal
                 LD   A, (BattleMoveActive)         ; идёт анимация движения? → тикать её, ввод/ход заморожены
                 OR   A
                 JR   Z, .nomoveanim
@@ -847,13 +1061,11 @@ Battle_Update:
                 CALL Battle_AtkTick
                 XOR  A
                 RET
-.noatkanim:     LD   A, (BattleDeathActive)        ; идёт анимация смерти? → тикать её
-                OR   A
-                JR   Z, .noanim
-                CALL Battle_DeathTick
-                XOR  A
-                RET
-.noanim:        LD   A, (BattleSettingsOpen)       ; окно настроек — модальная пауза
+.noatkanim:
+.noanim:        CALL Battle_ComputeHover           ; action globals immutable while animation is active
+                CALL Battle_ComputeReachable       ; достижимые клетки активного (тень + статус)
+                CALL Battle_ComputeStatus          ; статус-подсказка по hover (Move/Attack/Shoot/Turn)
+                LD   A, (BattleSettingsOpen)       ; окно настроек — модальная пауза
                 OR   A
                 JP   NZ, Battle_SettingsUpdate
                 LD   A, (BattleHelpShow)           ; ПКМ-справка кнопки — держать пока ПКМ (пауза)
@@ -920,39 +1132,106 @@ Battle_Update:
                 XOR  A                            ; AI обрабатывает этот кадр → ни клика, ни выхода
                 RET
 .humaninput:    CALL Input_MouseLMB               ; NZ = нажато
-                JR   NZ, .pressed
+                JP   NZ, .pressed
+                LD   A, (BattleExitLatch)          ; completed-click buttons activate on release-inside
+                LD   C, A
                 XOR  A
                 LD   (BattleExitLatch), A
+                LD   A, C
+                CP   BATTLE_STATUS_BUTTON_BASE
+                JR   C, .inputret                  ; 0/1 = no capture or ordinary field press
+                LD   A, (BattleStatusMsg)
+                CP   C
+                JR   NZ, .inputret                 ; release-outside cancels
+                LD   A, C
+                CP   BATTLE_STATUS_BUTTON_BASE + 1
+                JP   C, .autoon
+                JP   Z, .setopen
+                JP   .skipturn
+.inputret:      XOR  A
                 RET
-.result_wait:   LD   A, (ArmyInfoLoaded)           ; в области финала попап? → РЕстрим финала (1 раз)
+.result_wait:   LD   A, (BattleResultFadeTick)        ; FadeArena owns the first five 60-ms stages
                 OR   A
-                CALL NZ, Battle_RestoreWinDlg
+                JR   Z, .result_anim
+                CALL Battle_ResultFadeTickFn
+                JR   Z, .result_anim                  ; final fade tick initialized DialogBattleSummary
+                XOR  A                                ; intermediate fade: remain in battle
+                RET
+.result_anim:   CALL Battle_ResultAnimTick            ; exact result sequence keeps running under modal input
+                LD   A, (BattleHelpShow)             ; RMB Okay help is Dialog::ZERO: visible while held
+                CP   #FF
+                JR   Z, .rhelp_scan
+                CALL Input_MouseRMB
+                JR   NZ, .rhold
+                LD   A, #FF                          ; release closes help and restores shared dialog RAM_G
+                LD   (BattleHelpShow), A
+                CALL Battle_RestoreWinDlg
+                JR   .rhold
+.rhelp_scan:    CALL Input_MouseRMB
+                JR   Z, .rhelp_done
+                CALL Battle_ResultOkHit
+                JR   Z, .rhold
+                LD   A, 9                            ; "Okay" / "Click to leave the battle results."
+                CALL Battle_HelpOpen
+                JR   .rhold
+.rhelp_done:
+                LD   A, (BattleResultInput)
+                OR   A
+                JR   Z, .rwait_release
+                CP   1
+                JR   Z, .rarmed
+                CP   2
+                JR   Z, .rcaptured
+                ; State 3: a press which began outside OK can never become a click by dragging in.
                 CALL Input_MouseLMB
-                JR   NZ, .rpressed
-                XOR  A
-                LD   (BattleExitLatch), A           ; отпущено → сброс латча, стоим на итоге
-                RET
-.rpressed:      LD   A, (BattleExitLatch)
+                JR   NZ, .rhold
+                LD   A, 1
+                LD   (BattleResultInput), A
+                JR   .rhold
+.rwait_release: CALL Input_MouseLMB                   ; killing/entry click must be fully released first
+                JR   NZ, .rhold
+                LD   A, 1
+                LD   (BattleResultInput), A
+                JR   .rhold
+.rarmed:        CALL Input_Esc                        ; DialogBattleSummary HotKeyCloseWindow
+                JP   NZ, .exit
+                LD   A, (Input_KEnter)
                 OR   A
-                JR   Z, .exit                       ; новый клик по экрану итога → выход на карту
-                XOR  A
+                JP   NZ, .exit
+                CALL Input_MouseLMB
+                JR   Z, .rhold
+                CALL Battle_ResultOkHit
+                LD   A, 3                            ; ignored hold by default
+                JR   Z, .rsetstate
+                DEC  A                               ; 2 = captured press began inside OK
+.rsetstate:     LD   (BattleResultInput), A
+                JR   .rhold
+.rcaptured:     CALL Input_MouseLMB
+                JR   NZ, .rhold                      ; drag-out changes visual only; capture remains
+                LD   A, 1
+                LD   (BattleResultInput), A
+                CALL Battle_ResultOkHit              ; release-inside activates, release-outside cancels
+                JP   NZ, .exit
+.rhold:         XOR  A
                 RET
 .pressed:       LD   A, (BattleExitLatch)
                 OR   A
                 JR   Z, .newclick
                 XOR  A                             ; клик ещё «зажат» → A=0
                 RET
-.newclick:      LD   A, 1
-                LD   (BattleExitLatch), A           ; обработать клик однократно
-                CALL Battle_CheckAutoClick          ; клик по зоне Auto → включить авто-режим (AI обе стороны)
-                JR   NZ, .autoon
-                CALL Battle_CheckSkipClick          ; клик по зоне Skip → пропустить ход юнита (SKIP-команда)
-                JR   NZ, .skipturn
-                CALL Battle_CheckSettingsClick      ; клик по кнопке Settings (TEXTBAR[6]) → окно настроек
-                JR   NZ, .setopen
+.newclick:      LD   A, (BattleStatusMsg)            ; panel buttons use press-origin/release-inside capture
+                CP   BATTLE_STATUS_BUTTON_BASE
+                JR   C, .fieldpress
+                CP   BATTLE_STATUS_BUTTON_BASE + BATTLE_STATUS_BUTTON_COUNT
+                JR   NC, .fieldpress
+                LD   (BattleExitLatch), A           ; raw status 17/18/19 doubles as capture ID
+                XOR  A
+                RET
+.fieldpress:    LD   A, 1
+                LD   (BattleExitLatch), A           ; ordinary battlefield press remains one-shot
                 LD   A, (BattleHoverCell)
                 CP   #FF
-                JR   Z, .exit                       ; клик ВНЕ поля → выход
+                JR   Z, .cantret                    ; необрабатанная зона живого боя игнорируется
                 CALL Battle_FindUnitAtCell          ; A = индекс живого юнита в ячейке (#FF=нет)
                 CP   #FF
                 JR   Z, .moveact                    ; пусто → передвинуть активного
@@ -969,11 +1248,28 @@ Battle_Update:
                 CP   C
                 JR   Z, .ownunit                    ; та же сторона → свой, пока ничего
                 CALL Battle_AttackAllowed           ; ближний бой — только в соседнюю (стрелок — всегда). adj-first
-                JR   Z, .cantreach
-                CALL Battle_StartAttack             ; враг в ячейке → анимация атаки (урон+ответка+ход внутри)
+                JR   Z, .sword                      ; не adjacent/blocked shot → искать melee-позицию
+                LD   A, (BattleWasMelee)
+                OR   A
+                JR   NZ, .sword                     ; даже adjacent: sword direction может выбрать обход
+.directattack:  CALL Battle_StartAttack             ; remote shot либо удар с текущей клетки
                 XOR  A
                 RET
-.cantreach:     XOR  A                              ; melee не дотянуться → ход НЕ тратится
+.sword:         CALL Battle_SwordCursor              ; original direction → reachable adjacent dst
+                LD   A, (BattleTmpCell)
+                CP   #FF
+                JR   Z, .cantret                     ; в этот ход не дотянуться
+                LD   C, A
+                LD   A, (BattleActiveUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   A, (HL)
+                CP   C
+                JR   Z, .directattack                ; выбран origin: удар без MOVE
+                LD   A, C
+                LD   (BattleMoveDestCell), A
+                CALL Battle_StartMoveAttack          ; MOVE, затем тот же ATTACK command
+.cantret:       XOR  A
                 RET
 .ownunit:       LD   A, (BattleTargetUnit)          ; ЛКМ по СВОЕМУ → МОДАЛЬНОЕ окно ArmyInfo с EXIT
                 LD   (ArmyInfoUnit), A              ;   (Dialog::BUTTONS, battle_interface.cpp:3827)
@@ -986,7 +1282,10 @@ Battle_Update:
 .moveact:       CALL Battle_MoveActive              ; пустая ячейка → передвинуть активного юнита
                 XOR  A
                 RET
-.autoon:        LD   A, 1
+.autoon:        XOR  A                                ; first auto attacker-turn takes a fresh baseline
+                LD   (BattleDeathThisRound), A
+                LD   (BattleNoDeathRound), A
+                INC  A
                 LD   (BattleAutoMode), A             ; кнопка Auto → AI доигрывает бой за обе стороны
                 XOR  A
                 RET
@@ -996,7 +1295,18 @@ Battle_Update:
 .skipturn:      CALL Battle_EndTurn                  ; Skip: юнит завершает ход без действия (SKIP)
                 XOR  A
                 RET
-.exit:          ; --- исход боя против Sorc-героя: пишем РЕЗИДЕНТНЫЙ маркер BattleVsSorc для
+.exit:          ; Сначала зафиксировать выжившие стеки игрока в том же снимке,
+                ; из которого город и Adventure читают текущую армию.
+                CALL GState_Fetch
+                OR   A
+                JR   Z, .exit_army_done
+                LD   HL, (BattleUnitState + 3)
+                LD   (TownStateBuf + GSTATE_OFS_HERO0_CNT), HL
+                LD   HL, (BattleUnitState + BATTLE_UNIT_STATE_SIZE + 3)
+                LD   (TownStateBuf + GSTATE_OFS_HERO1_CNT), HL
+                CALL GState_Commit
+.exit_army_done:
+                ; --- исход боя против Sorc-героя: пишем РЕЗИДЕНТНЫЙ маркер BattleVsSorc для
                 ; SorcHero_LoadCache (пейджить #91 из battle-overlay нельзя; BattleResult живёт
                 ; тут, в overlay — из adventure не читается). 2=победа игрока (Sorc убит), 0=иначе.
                 LD   A, (BattleVsSorc)
@@ -1049,6 +1359,19 @@ Battle_Update:
 ; показать строку «Moved …: from [src] to [dst].» и скольжение спрайта. Ход завершит Battle_MoveTick.
 Battle_MoveActive:
                 LD   A, (BattleHoverCell)
+                CP   99
+                RET  NC                              ; вне доски
+                LD   C, A
+                LD   E, A
+                LD   D, 0
+                LD   HL, BattleReach
+                ADD  HL, DE
+                LD   A, (HL)
+                OR   A
+                RET  Z                               ; недостижима
+                INC  A
+                RET  Z                               ; #FF = origin, это не MOVE
+                LD   A, C
                 LD   (BattleMoveDestCell), A        ; цель движения = наведённая клетка
                 XOR  A
                 LD   (BattlePendAttack), A          ; чистое перемещение (без атаки по приходу)
@@ -1067,18 +1390,6 @@ Battle_UnitAddr:
                 ADD  HL, DE
                 RET
 
-; A = ростер-type → A = engine monster id. ★Заменяет прежний INC A (type+1 верно лишь для
-; Peasant/Archer id1,2). ФОРМУЛА для ростера [Peasant1,Archer2,Sprite21,Dwarf22] (бюджет оверлея
-; — без таблицы): type 0,1 → +1; type 2,3 → +19 (→21,22). ★КОУПЛИНГ: при смене ростера юнитов
-; обновить здесь и UNIT_MONID в battle_pack.py. Сохраняет BC,DE,HL (только A,F — drop-in для INC A).
-Battle_TypeToMonId:
-                CP   2
-                JR   NC, .sorc                     ; type 2,3 (Sprite/Dwarf враг)
-                INC  A                              ; type 0,1 → id 1,2 (Peasant/Archer)
-                RET
-.sorc:          ADD  A, 19                          ; type 2→21 (Sprite), 3→22 (Dwarf)
-                RET
-
 ; A = индекс юнита → HL = &BattleUnitHP[A*2] (hp-пул). Сохраняет A.
 Battle_UnitHPAddr:
                 LD   L, A
@@ -1089,7 +1400,7 @@ Battle_UnitHPAddr:
                 RET
 
 ; Модификатор урона по оригиналу (CalculateDamageUnit): IN HL=raw, A=r(signed=атака−защита).
-; OUT HL = floor(raw × num / 20), cap #FFFF, где (den=20):
+; OUT HL = min(floor(raw × num / 20), #FFFF), где (den=20):
 ;   r>0 → num = 20 + 2·min(r,20)  (до ×3.0);  r≤0 → num = 20 + max(r,−16)  (до ×0.2).
 Battle_ApplyDmgMod:
                 OR   A
@@ -1107,33 +1418,24 @@ Battle_ApplyDmgMod:
                 ADD  A, 20                          ; num = 20 + 2·min(r,20)
                 JR   .domul
 .pzero:         LD   A, 20                          ; num = 20 (×1)
-.domul:         LD   B, A                           ; B = num
-                LD   D, H
-                LD   E, L                           ; DE = raw
-                LD   HL, 0
-                LD   A, B
+.domul:         CALL Battle_Mul16x8                 ; exact 24-bit product = raw × num
+                JP   Battle_DivMul24by20
+
+; Один bound CalculateDamageUnit для текущего ростера: count×dmg, atk/def, melee /2,
+; затем обязательный clamp >=1. IN A=dmgMin/dmgMax; BattleThrCnt/ThrR/MeleePen готовы.
+Battle_CalcDamageBound:
+                CALL Battle_CntMulA
+                LD   A, (BattleThrR)
+                CALL Battle_ApplyDmgMod
+                LD   A, (BattleMeleePen)
                 OR   A
-                JR   Z, .zero
-.mmul:          ADD  HL, DE                         ; product = raw × num (cap #FFFF)
-                JR   C, .mcap
-                DJNZ .mmul
-                JR   .div20
-.mcap:          LD   HL, #FFFF
-.div20:         LD   C, 20                          ; HL = product / 20 (16/8 вычитанием)
-                LD   DE, 0
-.d20:           LD   A, L
-                SUB  C
-                LD   B, A
-                LD   A, H
-                SBC  A, 0
-                JR   C, .d20end
-                LD   L, B
-                LD   H, A
-                INC  DE
-                JR   .d20
-.d20end:        EX   DE, HL                         ; HL = частное
-                RET
-.zero:          LD   HL, 0
+                JR   Z, .cdbclamp
+                SRL  H
+                RR   L
+.cdbclamp:      LD   A, H
+                OR   L
+                RET  NZ
+                INC  L
                 RET
 
 ; HP-пул каждого отряда = count × maxHP (по оригиналу: _hitPoints). Зовётся в Battle_Enter.
@@ -1237,8 +1539,8 @@ Battle_FindUnitAtCell:
                 LD   A, #FF
                 RET
 
-; Атака: активный юнит бьёт BattleTargetUnit. Потери = active.count×avgdmg / target.hp,
-; target.count −= потери (clamp 0 → мёртв). Статы из #91 (MonsterStats_Read; type+1 = monster id).
+; Атака active→BattleTargetUnit: отдельно CalculateMin/MaxDamage, unbiased inclusive roll,
+; hp-пул цели и count=ceil(hp/maxHP). Статы читаются из resident GlobalData #91.
 Battle_Attack:
                 LD   A, (BattleTargetUnit)          ; счётчик цели ДО удара (killed = old − new для строки событий)
                 CALL Battle_UnitAddr
@@ -1256,14 +1558,12 @@ Battle_Attack:
                 CALL Battle_TypeToMonId  ; type→id
                 LD   B, A
                 CALL MonsterStats_Read
-                LD   A, (MonsterStatBuf + 0)       ; атака активного → сохранить для r=атака−защита
+                LD   A, (MonsterStatBuf + 0)       ; active attack / исходные bounds
                 LD   (BattleTmpAtk), A
-                LD   A, (MonsterStatBuf + 2)       ; dmgMin
-                LD   C, A
-                LD   A, (MonsterStatBuf + 3)       ; dmgMax
-                ADD  A, C
-                SRL  A                             ; avgdmg = (min+max)/2
-                LD   (BattleTmpDmg), A
+                LD   A, (MonsterStatBuf + 2)
+                LD   (BattleThrAId), A             ; transient dmgMin
+                LD   A, (MonsterStatBuf + 3)
+                LD   (BattleThrEId), A             ; transient dmgMax
                 LD   A, (BattleActiveUnit)
                 CALL Battle_UnitAddr
                 INC  HL
@@ -1272,17 +1572,7 @@ Battle_Attack:
                 LD   E, (HL)
                 INC  HL
                 LD   D, (HL)                       ; DE = active.count
-                LD   HL, 0                          ; raw = count × avgdmg (повторное сложение)
-                LD   A, (BattleTmpDmg)
-                OR   A
-                JR   Z, .rawok
-                LD   B, A
-.muladd:        ADD  HL, DE
-                JR   C, .rawcap
-                DJNZ .muladd
-                JR   .rawok
-.rawcap:        LD   HL, #FFFF
-.rawok:         LD   (BattleTmpRaw), HL             ; raw = суммарный урон (count×avgdmg)
+                LD   (BattleThrCnt), DE
                 LD   A, (BattleTargetUnit)
                 CALL Battle_UnitAddr
                 LD   A, (HL)                       ; target.type
@@ -1294,19 +1584,19 @@ Battle_Attack:
                 JR   NZ, .hpok
                 LD   A, 1                           ; защита от /0
 .hpok:          LD   (BattleTmpDmg), A              ; BattleTmpDmg := maxHP (скретч, avgdmg больше не нужен)
-                ; --- модификатор урона r = атака−защита (по оригиналу CalculateDamageUnit, ×0.2…×3.0) ---
                 LD   A, (MonsterStatBuf + 1)        ; защита цели (буфер ещё = статы цели)
                 LD   B, A
                 LD   A, (BattleTmpAtk)              ; атака активного
                 SUB  B                              ; A = r = атака − защита (знаковый)
-                LD   HL, (BattleTmpRaw)
-                CALL Battle_ApplyDmgMod             ; HL = raw × модификатор (атака−защита)
-                LD   A, (BattleMeleePen)            ; N2b: лучник в упор (блокирован) → урон ÷2
-                OR   A
-                JR   Z, .nomelpen
-                SRL  H
-                RR   L                              ; HL >>= 1 (÷2)
-.nomelpen:      LD   (BattleTmpRaw), HL
+                LD   (BattleThrR), A
+                LD   A, (BattleThrAId)              ; OpenHMM2: min/max считаются отдельно
+                CALL Battle_CalcDamageBound
+                LD   (BattleAnlN1), HL
+                LD   A, (BattleThrEId)
+                CALL Battle_CalcDamageBound
+                LD   (BattleAnlN2), HL
+                CALL Battle_RollDamage               ; uniform inclusive [min,max]
+                LD   (BattleTmpRaw), HL
                 ; hp-ПУЛ[target] −= raw, clamp 0 (по оригиналу: _hitPoints -= dmg)
                 LD   A, (BattleTargetUnit)
                 CALL Battle_UnitHPAddr             ; HL = &hp[target]
@@ -1359,6 +1649,8 @@ Battle_Attack:
                 LD   (HL), D
                 ; ★WINCE выжившей цели (fheroes2: WINCE_UP/END при получении урона)
                 LD   A, (BattleTargetUnit)
+                CALL Battle_ClearUnitIdle           ; action animation destroys an in-progress idle
+                LD   A, (BattleTargetUnit)
                 LD   (BattleWinceUnit), A
                 CALL Battle_UnitAddr
                 LD   A, (HL)                        ; тип цели → длительность wince
@@ -1374,13 +1666,11 @@ Battle_Attack:
                 LD   (BattleWinceProg), A
                 INC  A
                 LD   (BattleWinceActive), A
-                JP   Battle_SetEvent               ; зафиксировать событие «X do N damage[. M perish]»
+                RET                                  ; event commits after END+reaction barrier
 .tdead:         LD   A, (BattleTargetUnit)
-                LD   (BattleDeathUnit), A           ; цель умерла → анимация смерти (запустит AtkTick)
-                LD   B, A
-                LD   A, 1
-                LD   (BattleDeathPend), A
-                LD   A, B
+                CALL Battle_ClearUnitIdle
+                LD   A, (BattleTargetUnit)
+                LD   (BattleDeathUnit), A           ; смерть стартует на пике параллельно ATTACK_END
                 CALL Battle_UnitAddr
                 INC  HL
                 INC  HL
@@ -1388,15 +1678,36 @@ Battle_Attack:
                 LD   (HL), 0
                 INC  HL
                 LD   (HL), 0                        ; count 0 → мёртв
-                JP   Battle_SetEvent
+                JP   Battle_StartDeath
 
-; N2c — ОТВЕТКА (по оригиналу): если последняя атака была МИЛИ (BattleWasMelee), цель ЖИВА и не
-; отвечала в этом раунде — цель бьёт в ответ атакующего, помечается «ответила». На удар меняем
-; местами active↔target (Battle_Attack бьёт active→target), потом возвращаем. Зовётся после Battle_Attack.
+Battle_StartDeath:
+                XOR  A
+                LD   (BattleDeathPend), A
+                LD   (BattleDeathProg), A
+                LD   A, (BattleDeathUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   HL, BattleDeathTicksTab
+                LD   E, A
+                LD   D, 0
+                ADD  HL, DE
+                LD   A, (HL)
+                LD   (BattleDeathTicks), A
+                LD   A, 1
+                LD   (BattleDeathActive), A
+                RET
+
+; N2c — ОТВЕТКА: это вторая обычная attack-action, а не мгновенный расчёт.
+; Меняем active↔target, запускаем Battle_StartAttack и возвращаем их после второй анимации.
 Battle_Retaliate:
                 LD   A, (BattleWasMelee)
                 OR   A
                 RET  Z                              ; выстрел → без ответки
+                LD   A, (BattleActiveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                CP   2                              ; Sprite: NO_ENEMY_RETALIATION
+                RET  Z
                 LD   A, (BattleTargetUnit)          ; цель жива? (count != 0)
                 CALL Battle_UnitAddr
                 INC  HL
@@ -1415,15 +1726,13 @@ Battle_Retaliate:
                 OR   A
                 RET  NZ                             ; уже отвечала → без ответки
                 LD   (HL), 1                         ; пометить «ответила»
-                LD   A, (BattleActiveUnit)          ; active ↔ target
-                LD   B, A
-                LD   A, (BattleTargetUnit)
-                LD   (BattleActiveUnit), A
-                LD   A, B
-                LD   (BattleTargetUnit), A
-                CALL Battle_AttackAllowed           ; пересчитать соседство/штраф для ответчика
-                CALL Battle_Attack                  ; цель бьёт в ответ атакующего
-                LD   A, (BattleActiveUnit)          ; вернуть active ↔ target
+                CALL Battle_SwapCombatants
+                LD   A, 1
+                LD   (BattleRetalPhase), A
+                JP   Battle_StartAttack             ; полные attack→hit→wince/death кадры
+
+Battle_SwapCombatants:
+                LD   A, (BattleActiveUnit)
                 LD   B, A
                 LD   A, (BattleTargetUnit)
                 LD   (BattleActiveUnit), A
@@ -1438,28 +1747,30 @@ Battle_Retaliate:
 
 ; Зафиксировать строку из последней атаки: атакующий=active, цель=target, урон=BattleTmpRaw,
 ; счётчик цели ДО=BattleEvtOldCnt. Варианты: атакующий type×2+(count==1), цель type×2+(killed==1).
-Battle_SetEvent:
-                LD   A, (BattleActiveUnit)          ; вариант атакующего = type×2 + (count==1)
+; A=unit index → A=GetName variant type×2+(count==1). Портит C,DE,HL.
+Battle_UnitNameVar:
                 CALL Battle_UnitAddr
                 LD   A, (HL)
                 ADD  A, A
-                LD   C, A                           ; C = type×2
-                LD   A, (BattleActiveUnit)
-                CALL Battle_UnitAddr
+                LD   C, A                           ; plural variant
                 INC  HL
                 INC  HL
                 INC  HL
                 LD   E, (HL)
                 INC  HL
-                LD   D, (HL)                        ; DE = active.count
+                LD   D, (HL)                        ; count
                 LD   A, D
                 OR   A
-                JR   NZ, .atkpl
-                LD   A, E
-                CP   1
-                JR   NZ, .atkpl
-                INC  C                              ; count==1 → singular
-.atkpl:         LD   A, C
+                LD   A, C
+                RET  NZ                             ; count >255 → plural
+                DEC  E
+                RET  NZ                             ; low !=1 → plural (0 included)
+                INC  A                              ; exactly 1 → singular
+                RET
+
+Battle_SetEvent:
+                LD   A, (BattleActiveUnit)          ; вариант атакующего = type×2 + (count==1)
+                CALL Battle_UnitNameVar
                 LD   (BattleEvtVar), A
                 LD   HL, (BattleTmpRaw)             ; урон
                 LD   (BattleEvtDmg), HL
@@ -1475,6 +1786,12 @@ Battle_SetEvent:
                 OR   A
                 SBC  HL, DE
                 LD   (BattleEvtKill), HL
+                LD   A, H                            ; любая потеря существа сбрасывает round-limit
+                OR   L
+                JR   Z, .nokill
+                LD   A, 1
+                LD   (BattleDeathThisRound), A
+.nokill:
                 LD   A, (BattleTargetUnit)          ; вариант цели = type×2 + (killed==1)
                 CALL Battle_UnitAddr
                 LD   A, (HL)
@@ -1496,28 +1813,12 @@ Battle_SetEvent:
 
 ; A=вариант → HL=&BattleEvtAtkTab[A*5]. (×5 = ×4+×1.)
 Battle_EvtAtkAddr:
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
                 LD   DE, BattleEvtAtkTab
-                ADD  HL, DE
-                RET
+                JP   Battle_Entry5Addr
 ; A=вариант → HL=&BattleEvtPerishTab[A*5].
 Battle_EvtPerishAddr:
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
                 LD   DE, BattleEvtPerishTab
-                ADD  HL, DE
-                RET
+                JP   Battle_Entry5Addr
 ; HL=&запись[lo,mid,hi,w,h] → A=w (нативная ширина). Сохраняет HL.
 Battle_EvtEntW:
                 PUSH HL
@@ -1534,16 +1835,73 @@ Battle_AddAToHL:
                 RET  NC
                 INC  H
                 RET
-; HL=число → A=ширина (число цифр × ширина «0»). Аппрокс (моноширинно) для центровки. Портит мн.
+; HL=число → A=точная суммарная ширина переменных FONT-цифр. Портит мн.
 Battle_EvtNumW:
-                CALL Num_DigitCount                 ; A = число цифр
-                LD   B, A
-                LD   A, (BattleEvtDigitTab + 3)     ; ширина глифа «0»
-                LD   C, A
-                XOR  A
-.nwm:           ADD  A, C
-                DJNZ .nwm
+                LD   DE, BattleEvtDigitTab + 3
+                CALL Battle_ArmyInfoNumW
+                LD   A, E                           ; every battle number fits the native 255px status row
                 RET
+
+; HL=ширина строки в native px -> центрированный ResPenX (1/16 px).
+Battle_SetCenteredPenX:
+                SRL  H
+                RR   L
+                EX   DE, HL                         ; DE = ширина/2
+                LD   HL, 512
+                OR   A
+                SBC  HL, DE
+                ADD  HL, HL
+                ADD  HL, HL
+                ADD  HL, HL
+                ADD  HL, HL                         ; ×16
+                LD   (ResPenX), HL
+                RET
+
+; Короткие общие трамплины статусных/счётных DL-блоков.
+; JP внутри сохраняет оба режима вызова: CALL helper и JP helper.
+Battle_CopyStatusBegin:
+                LD   HL, Battle_Status_Begin_DL
+                LD   BC, Battle_Status_Begin_DL_SIZE
+                JP   Render_CmdBufCopy
+Battle_CopyResultStatusBegin:
+                LD   HL, Battle_Status_Begin_DL
+                LD   BC, Battle_ResultStatus_Begin_DL_SIZE
+                JP   Render_CmdBufCopy
+Battle_CopyStatusEnd:
+                LD   HL, Battle_Status_End_DL
+                LD   BC, Battle_Status_End_DL_SIZE
+                JP   Render_CmdBufCopy
+Battle_CopyCountBegin:
+                LD   HL, Battle_Count_Begin_DL
+                LD   BC, Battle_Count_Begin_DL_SIZE
+                JP   Render_CmdBufCopy
+Battle_CopyCountEnd:
+                LD   HL, Battle_Count_End_DL
+                LD   BC, Battle_Count_End_DL_SIZE
+                JP   Render_CmdBufCopy
+
+; TEXTBAR[5/7/1] while the corresponding completed-click capture is held in
+; the same button. Drag-out restores released; drag-back presses again.
+Battle_RenderPanelPressed:
+                LD   A, (BattleStatusMsg)
+                LD   HL, BattleExitLatch
+                CP   (HL)
+                RET  NZ
+                SUB  BATTLE_STATUS_BUTTON_BASE
+                RET  C
+                CP   BATTLE_STATUS_BUTTON_COUNT
+                RET  NC
+                ADD  A, A
+                LD   L, A
+                LD   H, 0
+                LD   DE, BattlePanelPressedTab
+                ADD  HL, DE
+                LD   A, (HL)
+                INC  HL
+                LD   H, (HL)
+                LD   L, A
+                LD   BC, BATTLE_PANEL_PRESSED_DL_SIZE
+                JP   Render_CmdBufCopy
 
 ; Собрать и нарисовать строку события центрированной (физ-центр 512), нативным шрифтом.
 Battle_RenderEventLine:
@@ -1585,22 +1943,10 @@ Battle_RenderEventLine:
                 CALL Battle_EvtEntW
                 POP  HL
                 CALL Battle_AddAToHL
-.haveW:         SRL  H                              ; startX = 512 − ширина/2
-                RR   L
-                EX   DE, HL                         ; DE = ширина/2
-                LD   HL, 512
-                OR   A
-                SBC  HL, DE                         ; HL = startX (физ px)
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                         ; ×16 (vertex 1/16px)
-                LD   (ResPenX), HL
+.haveW:         CALL Battle_SetCenteredPenX          ; startX=(512−ширина/2)×16
                 LD   HL, BATTLE_EVT_Y
                 LD   (ResPenY), HL
-                LD   HL, Battle_Status_Begin_DL     ; пролог: палитра статуса + transform 256 + BEGIN
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                CALL Battle_CopyStatusBegin         ; палитра + transform 256 + BEGIN
                 LD   A, (BattleEvtVar)              ; «<atk> do » + урон + « damage.»
                 CALL Battle_EvtAtkAddr
                 CALL Battle_DrawEvtSprite
@@ -1620,10 +1966,7 @@ Battle_RenderEventLine:
                 LD   A, (BattleEvtDef)
                 CALL Battle_EvtPerishAddr
                 CALL Battle_DrawEvtSprite
-.eend:          LD   HL, Battle_Status_End_DL
-                LD   BC, Battle_Status_End_DL_SIZE
-                CALL Render_CmdBufCopy
-                RET
+.eend:          JP   Battle_CopyStatusEnd
 
 ; «Shoot %{monster} (N shot(s) left)» — hover-подсказка с ЖИВЫМ остатком выстрелов активного
 ; (ориг. GetBattleCursor:2929: GetShots=_shotsLeft; «(1 shot left)» в единственном).
@@ -1654,22 +1997,10 @@ Battle_RenderShootStatus:
                 CALL Battle_EvtEntW
                 POP  HL
                 CALL Battle_AddAToHL
-                SRL  H                              ; перо: X = (512 − w/2)×16
-                RR   L
-                EX   DE, HL
-                LD   HL, 512
-                OR   A
-                SBC  HL, DE
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                LD   (ResPenX), HL
+                CALL Battle_SetCenteredPenX          ; перо: X=(512−w/2)×16
                 LD   HL, BATTLE_HOVER_Y             ; нижняя строка бара (как hover-вершины)
                 LD   (ResPenY), HL
-                LD   HL, Battle_Status_Begin_DL
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                CALL Battle_CopyStatusBegin
                 CALL Battle_ShootHeadAddr           ; «Shoot X (»
                 CALL Battle_DrawEvtSprite
                 LD   A, (BattleShootN)              ; N
@@ -1678,23 +2009,13 @@ Battle_RenderShootStatus:
                 CALL Battle_DrawEvtNum
                 CALL Battle_ShootTailAddr           ; « shot(s) left)»
                 CALL Battle_DrawEvtSprite
-                LD   HL, Battle_Status_End_DL
-                LD   BC, Battle_Status_End_DL_SIZE
-                JP   Render_CmdBufCopy
+                JP   Battle_CopyStatusEnd
 
 ; HL = &BattleShootHeadTab[(BattleShootT)*5]. Портит A,DE,HL.
 Battle_ShootHeadAddr:
                 LD   A, (BattleShootT)
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, A
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE                        ; ×5
                 LD   DE, BattleShootHeadTab
-                ADD  HL, DE
-                RET
+                JP   Battle_Entry5Addr
 ; HL = &tail: « shot left)» при N==1, иначе « shots left)». Портит A.
 Battle_ShootTailAddr:
                 LD   A, (BattleShootN)
@@ -1705,6 +2026,116 @@ Battle_ShootTailAddr:
                 RET
 BattleShootN:   DEFB 0
 BattleShootT:   DEFB 0
+
+; GetBattleCursor fallback: exact lower-line "Turn N" when the field has no
+; actionable hover message. Center head+number by real variable glyph widths.
+Battle_RenderTurnStatus:
+                LD   A, (BattleRound)
+                LD   L, A
+                LD   H, 0
+                PUSH HL
+                LD   DE, BattleEvtDigitTab + 3
+                CALL Battle_ArmyInfoNumW
+                LD   HL, BattleTurnHead
+                CALL Battle_EvtEntW
+                ADD  A, E
+                LD   L, A
+                LD   H, 0
+                CALL Battle_SetCenteredPenX
+                LD   HL, BATTLE_HOVER_Y
+                LD   (ResPenY), HL
+                CALL Battle_CopyStatusBegin
+                LD   HL, BattleTurnHead
+                CALL Battle_DrawEvtSprite
+                POP  HL
+                CALL Battle_ArmyInfoDrawNum
+                JP   Battle_CopyStatusEnd
+
+; HL=&BattleStatusHeadTab[BattleShootT*5], где 0=Move,1=Fly,2=Attack,3=View.
+Battle_StatusHeadAddr:
+                LD   A, (BattleShootT)
+                LD   DE, BattleStatusHeadTab
+                JP   Battle_Entry5Addr
+
+; Полевой hover для 4-типного ростера: head + GetName/GetMultiName variant + suffix.
+; BattleStatusMsg в диапазонах Move/Attack/View (Shoot рисуется отдельно).
+Battle_RenderFieldStatus:
+                LD   A, (BattleStatusMsg)
+                DEC  A
+                LD   B, A
+                AND  3
+                LD   (BattleStatusIdx), A           ; roster-type 0..3
+                LD   A, B
+                RRCA
+                RRCA
+                AND  3
+                LD   (BattleShootN), A              ; category: 0=Move,1=Attack,3=View
+                OR   A
+                JR   NZ, .fsnotmove
+                LD   A, (BattleStatusIdx)           ; Sprite flying → «Fly», остальные → «Move»
+                CP   2
+                LD   A, 0
+                JR   NZ, .fshavehead
+                INC  A
+                JR   .fshavehead
+.fsnotmove:     CP   1
+                LD   A, 2                           ; Attack head
+                JR   Z, .fshavehead
+                LD   A, 3                           ; View head
+.fshavehead:    LD   (BattleShootT), A
+                LD   A, (BattleShootN)              ; имя по тому же API, что OpenHMM2
+                OR   A
+                JR   Z, .fsmovename                 ; Move/Fly: active.GetName() (count-sensitive)
+                CP   1
+                JR   Z, .fsattackname               ; Attack: target.GetName() (count-sensitive)
+                LD   A, (BattleStatusIdx)           ; View: target.GetMultiName() (always plural)
+                ADD  A, A
+                JR   .fsstorename
+.fsmovename:    LD   A, (BattleActiveUnit)
+                CALL Battle_UnitNameVar
+                JR   .fsstorename
+.fsattackname:  LD   A, (BattleTargetUnit)
+                CALL Battle_UnitNameVar
+.fsstorename:   LD   (BattleStatusIdx), A           ; теперь name variant 0..7
+                CALL Battle_StatusHeadAddr          ; --- суммарная ширина ---
+                CALL Battle_EvtEntW
+                LD   L, A
+                LD   H, 0
+                PUSH HL
+                LD   A, (BattleStatusIdx)
+                CALL Battle_TypeNameAddr
+                CALL Battle_EvtEntW
+                POP  HL
+                CALL Battle_AddAToHL
+                LD   A, (BattleShootN)
+                CP   1
+                JR   Z, .fshavew                    ; Attack без suffix
+                PUSH HL
+                LD   HL, BattleStatusHere
+                OR   A
+                JR   Z, .fssuffixw
+                LD   HL, BattleStatusInfo
+.fssuffixw:     CALL Battle_EvtEntW
+                POP  HL
+                CALL Battle_AddAToHL
+.fshavew:       CALL Battle_SetCenteredPenX
+                LD   HL, BATTLE_HOVER_Y
+                LD   (ResPenY), HL
+                CALL Battle_CopyStatusBegin
+                CALL Battle_StatusHeadAddr
+                CALL Battle_DrawEvtSprite
+                LD   A, (BattleStatusIdx)
+                CALL Battle_TypeNameAddr
+                CALL Battle_DrawEvtSprite
+                LD   A, (BattleShootN)
+                CP   1
+                JR   Z, .fsend
+                LD   HL, BattleStatusHere
+                OR   A
+                JR   Z, .fsdrawsuffix
+                LD   HL, BattleStatusInfo
+.fsdrawsuffix:  CALL Battle_DrawEvtSprite
+.fsend:         JP   Battle_CopyStatusEnd
 
 ; ============================================================================
 ; СТРОКА ДВИЖЕНИЯ (fheroes2 RedrawActionMove, battle_interface.cpp:4448):
@@ -1724,15 +2155,8 @@ Battle_TmpCoordCell: DEFB 0
 
 ; A=цифра 0-9 → нарисовать нативную цифру (BattleEvtMoveDigitTab) пером ResPenX, продвинуть.
 Battle_DrawMoveDigit:
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE                         ; A*5
                 LD   DE, BattleEvtMoveDigitTab
-                ADD  HL, DE
+                CALL Battle_Entry5Addr
                 JP   Battle_DrawEvtSprite
 
 ; A=число (1..99) → нарисовать нативными цифрами без ведущего нуля. Портит A,B,C,HL,DE.
@@ -1778,20 +2202,14 @@ Battle_MoveNumW:
                 DJNZ .mw
                 RET
 
-; A=BattleMoveUnit.type → HL=&BattleEvtMoveNameTab[type*5]. Портит A,DE.
+; BattleMoveUnit → HL=&BattleEvtMoveNameTab[(type*2+(count==1))*5], как Unit::GetName().
 Battle_MoveNameAddr:
                 LD   A, (BattleMoveUnit)
-                CALL Battle_UnitAddr
-                LD   A, (HL)                       ; type
-                LD   C, A
-                ADD  A, A
-                ADD  A, A
-                ADD  A, C                          ; type*5
-                LD   L, A
-                LD   H, 0
+                CALL Battle_UnitNameVar
+; A=name variant 0..7 → HL=&BattleEvtMoveNameTab[variant*5]. Портит A,DE,HL.
+Battle_TypeNameAddr:
                 LD   DE, BattleEvtMoveNameTab
-                ADD  HL, DE
-                RET
+                JP   Battle_Entry5Addr
 
 ; HL=накопитель, HL2=&запись → HL += ширина записи. Хелпер: HL += EntW(record). Запись в DE-сейв.
 ; (используется как: LD HL,record / CALL Battle_EvtEntW / затем ADD к накопителю — см. ниже инлайн)
@@ -1805,12 +2223,12 @@ Battle_MoveLineW:
                 POP  HL
                 CALL Battle_AddAToHL
                 PUSH HL
-                CALL Battle_MoveNameAddr            ; «Peasants: »/«Archers: »
+                CALL Battle_MoveNameAddr            ; GetName() по текущему count
                 CALL Battle_EvtEntW
                 POP  HL
                 CALL Battle_AddAToHL
                 PUSH HL
-                LD   HL, BattleEvtMoveFrom           ; «from [»
+                LD   HL, BattleEvtMoveFrom           ; «: from [»
                 CALL Battle_EvtEntW
                 POP  HL
                 CALL Battle_AddAToHL
@@ -1833,8 +2251,7 @@ Battle_MoveLineW:
                 LD   HL, BattleEvtMoveEnd            ; «].»
                 CALL Battle_EvtEntW
                 POP  HL
-                CALL Battle_AddAToHL
-                RET
+                JP   Battle_AddAToHL
 
 ; A=cell → A=ширина координаты «row+1, col+1» (число+comma+число) нативных px. Портит много.
 Battle_AccCoordWrap:
@@ -1856,27 +2273,15 @@ Battle_AccCoordWrap:
 
 Battle_RenderMoveLine:
                 CALL Battle_MoveLineW              ; HL = суммарная нативная ширина
-                SRL  H
-                RR   L
-                EX   DE, HL                        ; DE = ширина/2
-                LD   HL, 512
-                OR   A
-                SBC  HL, DE                        ; startX = 512 − ширина/2 (физ px)
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; ×16
-                LD   (ResPenX), HL
+                CALL Battle_SetCenteredPenX         ; startX=(512−ширина/2)×16
                 LD   HL, BATTLE_EVT_Y
                 LD   (ResPenY), HL
-                LD   HL, Battle_Status_Begin_DL    ; пролог статуса (палитра + transform 256 + BEGIN)
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                CALL Battle_CopyStatusBegin        ; палитра + transform 256 + BEGIN
                 LD   HL, BattleEvtMoveHead          ; «Moved »
                 CALL Battle_DrawEvtSprite
-                CALL Battle_MoveNameAddr            ; «Peasants: »/«Archers: »
+                CALL Battle_MoveNameAddr            ; GetName() по текущему count
                 CALL Battle_DrawEvtSprite
-                LD   HL, BattleEvtMoveFrom           ; «from [»
+                LD   HL, BattleEvtMoveFrom           ; «: from [»
                 CALL Battle_DrawEvtSprite
                 LD   A, (BattleMoveSrcCell)         ; [src]
                 CALL Battle_DrawCoord
@@ -1886,13 +2291,14 @@ Battle_RenderMoveLine:
                 CALL Battle_DrawCoord
                 LD   HL, BattleEvtMoveEnd            ; «].»
                 CALL Battle_DrawEvtSprite
-                LD   HL, Battle_Status_End_DL
-                LD   BC, Battle_Status_End_DL_SIZE
-                CALL Render_CmdBufCopy
-                RET
+                JP   Battle_CopyStatusEnd
 
 ; HL=число → нарисовать пером (ResPenX) шрифтом события (BattleEvtDigitTab), без ведущих нулей.
 Battle_DrawEvtNum:
+                LD   DE, BattleEvtDigitTab
+; Общий render-only decimal loop. HL=число, DE=таблица 10 спрайтов×5.
+Battle_DrawNumWithTable:
+                LD   (BattleNumDigitBase), DE
                 LD   (NumVal), HL
                 LD   IX, NumDivisors
                 XOR  A
@@ -1921,7 +2327,7 @@ Battle_DrawEvtNum:
                 LD   (NumStarted), A
                 LD   A, B
                 PUSH IX
-                CALL Battle_DrawEvtDigit
+                CALL Battle_DrawNumDigit
                 POP  IX
 .dnn:           INC  IX
                 INC  IX
@@ -1930,91 +2336,183 @@ Battle_DrawEvtNum:
                 OR   A
                 RET  NZ
                 XOR  A                              ; число было 0 → нарисовать «0»
-Battle_DrawEvtDigit:                               ; A=цифра 0-9 → Render_DrawSpriteEntry(EVT-цифра)
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE                         ; A*5
-                LD   DE, BattleEvtDigitTab
-                ADD  HL, DE
+Battle_DrawNumDigit:                               ; A=цифра 0-9 → спрайт выбранного шрифта
+                LD   DE, (BattleNumDigitBase)
+                CALL Battle_Entry5Addr
                 JP   Battle_DrawEvtSprite
+BattleNumDigitBase: DEFW 0
+BattleNumWidthBase: DEFW 0                         ; +3 field pointer for exact variable-width centering
 
-; HL=число → нарисовать ЦЕНТРИРОВАННО относительно ResPenX нативными цифрами счётчика боя
-; (BattleCountDigitTab; палитра/transform от Battle_Count_Begin_DL). Глоб.DigitTable затёрт payload'ом.
+; HL=count16 → exact abbreviateNumber (999, 1K, ... 65K), centered at ResPenX.
 Battle_DrawCountNum:
-                PUSH HL                              ; число
-                CALL Num_DigitCount                 ; A = число цифр
-                LD   B, A
-                LD   A, (BattleCountDigitTab + 3)   ; ширина '0' (моноширинная аппрокс)
-                LD   C, A
-                XOR  A
-.cw:            ADD  A, C
-                DJNZ .cw                            ; A = ширина числа (px)
-                SRL  A                              ; ширина/2
-                LD   L, A
+                LD   (NumVal), HL
+                LD   DE, 1000
+                OR   A
+                SBC  HL, DE
+                JR   C, .plain
+                LD   B, 1                           ; first thousand already consumed
+.kdiv:          OR   A
+                SBC  HL, DE
+                JR   C, .kdone
+                INC  B
+                JR   .kdiv
+.kdone:         LD   L, B
                 LD   H, 0
+                LD   (NumVal), HL                    ; trunc(count/1000)
+                LD   A, 1
+                JR   .flag
+.plain:         XOR  A
+.flag:          LD   (BattleCasW), A                ; result scratch is idle while live badges render
+                LD   HL, (NumVal)
+                LD   DE, BattleCountDigitTab + 3
+                CALL Battle_ArmyInfoNumW             ; DE = exact variable glyph width
+                LD   A, (BattleCasW)
+                OR   A
+                JR   Z, .width
+                LD   A, (BattleCountKSpr + 3)
+                ADD  A, E
+                LD   E, A
+                JR   NC, .width
+                INC  D
+.width:         EX   DE, HL
                 ADD  HL, HL
                 ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                          ; ×16 (vertex 1/16px)
+                ADD  HL, HL                         ; width/2 * 16 = width * 8
                 EX   DE, HL
                 LD   HL, (ResPenX)
                 OR   A
-                SBC  HL, DE                          ; ResPenX = центр − ширина/2
+                SBC  HL, DE
                 LD   (ResPenX), HL
-                POP  HL                              ; число
+                LD   HL, (NumVal)
+                CALL Battle_DrawNumLeft
+                LD   A, (BattleCasW)
+                OR   A
+                RET  Z
+                LD   HL, BattleCountKSpr
+                JP   Battle_DrawEvtSprite
 Battle_DrawNumLeft:                                 ; HL=число → рисует ОТ ResPenX вправо, продвигая перо
-                LD   (NumVal), HL
-                LD   IX, NumDivisors
-                XOR  A
-                LD   (NumStarted), A
-.dnl:           LD   E, (IX+0)
-                LD   D, (IX+1)
+                LD   DE, BattleCountDigitTab
+                JP   Battle_DrawNumWithTable
+
+; A=unit index, inside Battle_Count_Begin_DL BITMAPS. Exact RedrawTroopCount:
+; only STATIC/IDLE participants keep a badge; unrelated stacks remain visible
+; during another unit's move/attack/wince. TEXTBAR[10] and FONT are pre-scaled.
+Battle_DrawCountForUnit:
+                LD   (BattleRenderIdx), A
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   (BattleTmpType), A
+                INC  HL
+                LD   A, (HL)
+                LD   (BattleTmpCell), A
+                INC  HL
+                LD   A, (HL)
+                LD   (BattleTmpSide), A
+                INC  HL
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
                 LD   A, D
                 OR   E
-                JR   Z, .dne
-                LD   HL, (NumVal)
-                LD   B, 0
-.dns:           OR   A
-                SBC  HL, DE
-                JR   C, .dnd
-                INC  B
-                JR   .dns
-.dnd:           ADD  HL, DE
-                LD   (NumVal), HL
-                LD   A, B
+                RET  Z
+                LD   (NumVal), DE
+                LD   A, (BattleMoveActive)
                 OR   A
-                JR   NZ, .dndr
-                LD   A, (NumStarted)
+                JR   Z, .notmove
+                LD   A, (BattleMoveUnit)
+                LD   HL, BattleRenderIdx
+                CP   (HL)
+                RET  Z
+.notmove:       LD   A, (BattleAtkActive)
                 OR   A
-                JR   Z, .dnn
-.dndr:          LD   A, 1
-                LD   (NumStarted), A
-                LD   A, B
-                PUSH IX
-                CALL Battle_DrawCountDigit
-                POP  IX
-.dnn:           INC  IX
-                INC  IX
-                JR   .dnl
-.dne:           LD   A, (NumStarted)
+                JR   Z, .notatk
+                LD   A, (BattleAtkUnit)
+                LD   HL, BattleRenderIdx
+                CP   (HL)
+                RET  Z
+.notatk:        LD   A, (BattleWinceActive)
                 OR   A
-                RET  NZ
-                XOR  A                              ; число было 0 → нарисовать '0'
-Battle_DrawCountDigit:                              ; A=цифра 0-9 → Battle_DrawEvtSprite(цифра счётчика)
+                JR   Z, .visible
+                LD   A, (BattleWinceUnit)
+                LD   HL, BattleRenderIdx
+                CP   (HL)
+                RET  Z
+.visible:       LD   A, (BattleTmpType)
+                ADD  A, A
+                LD   C, A
+                LD   A, (BattleTmpSide)
+                ADD  A, C
+                LD   (BattleTmpVar), A              ; type*2+side
+                LD   A, (BattleTmpCell)
+                CALL Battle_SetCellAnchor
+                LD   A, (BattleTmpVar)
+                LD   DE, GDBattleCountOffsetTab
+                CALL Battle_GDRec4                  ; signed top-left offset -> BattleAnchBuf
+
+                ; Literal Open front-unit suppression, including its local
+                ; `(monsterIndex / 11) == (tileInFront == 11)` expression.
+                LD   A, (BattleTmpVar)
                 LD   L, A
                 LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE                         ; A*5
-                LD   DE, BattleCountDigitTab
+                LD   DE, GDBattleCountBinOffsetTab
                 ADD  HL, DE
-                JP   Battle_DrawEvtSprite
+                CALL GData_ReadByte                 ; selected logical BIN xOffset
+                OR   A
+                JR   Z, .offsetok
+                BIT  7, A
+                JR   NZ, .offsetok                  ; suppression only when xOffset > 0
+                LD   A, (BattleTmpSide)
+                ADD  A, 2                           ; Adj column: side0 RIGHT=3, side1 LEFT=2
+                LD   C, A
+                LD   A, (BattleTmpCell)
+                CALL Battle_AdjAddr
+                LD   B, 0
+                ADD  HL, BC
+                LD   A, (HL)
+                CP   #FF
+                JR   Z, .offsetok
+                LD   (BattleTmpRow), A              ; tileInFront
+                LD   A, (BattleTmpCell)
+                CP   11
+                JR   C, .frontvalid                 ; quotient 0 == false
+                CP   22
+                JR   NC, .offsetok                  ; quotient >=2 can never equal bool
+                LD   A, (BattleTmpRow)              ; quotient1 requires (tileInFront==11)
+                CP   11
+                JR   NZ, .offsetok
+.frontvalid:    LD   A, (BattleTmpRow)
+                CALL Battle_FindUnitAtCell
+                INC  A
+                JR   Z, .offsetok
+                LD   HL, 230                        ; xOffset=0: +9 logical px
+                LD   A, (BattleTmpSide)
+                OR   A
+                JR   Z, .suppress
+                LD   HL, -742                       ; reflected base: -29 logical px
+.suppress:      LD   (BattleAnchBuf), HL
+
+.offsetok:      LD   HL, (BattleAnchBuf)
+                LD   DE, (BattleTmpAnchX)
+                ADD  HL, DE
+                LD   (BattleTmpAnchX), HL           ; exact bar top-left
+                LD   (ResPenX), HL
+                LD   HL, (BattleAnchBuf + 2)
+                LD   DE, (BattleTmpAnchY)
+                ADD  HL, DE
+                LD   (BattleTmpAnchY), HL
+                LD   (ResPenY), HL
+                LD   HL, BattleCountBarSprite
+                CALL Battle_DrawEvtSprite
+                LD   HL, (BattleTmpAnchX)
+                LD   DE, BATTLE_COUNT_TEXT_CX
+                ADD  HL, DE
+                LD   (ResPenX), HL                  ; center of the 20px logical bar
+                LD   HL, (BattleTmpAnchY)
+                LD   DE, BATTLE_COUNT_TEXT_DY
+                ADD  HL, DE
+                LD   (ResPenY), HL
+                LD   HL, (NumVal)
+                JP   Battle_DrawCountNum
 
 ; HL=&запись[lo,mid,hi,w,h] → нарисовать спрайт пером (ResPenX,ResPenY) с ПОЛНЫМ 10-бит stride
 ; (ширина до 255 — Render_DrawSpriteEntry ломается при w≥128: stride в байте w*2 переполняется).
@@ -2156,10 +2654,9 @@ Battle_RenderArmyInfo:
                 LD   BC, Battle_ArmyInfo_Post_DL_SIZE
                 CALL Render_CmdBufCopy
                 ; --- динамика: белый пролог (та же палитра, что статус) ---
-                LD   HL, Battle_Status_Begin_DL
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                CALL Battle_CopyStatusBegin
                 LD   HL, (ArmyInfoCnt)               ; Count: центр бокса → ResPenX = CX16 − totW×8
+                LD   DE, ArmyInfoDigitTab + 3         ; exact width field of digit records
                 CALL Battle_ArmyInfoNumW             ; DE = Σширин цифр (px)
                 EX   DE, HL                          ; HL=Σw
                 ADD  HL, HL
@@ -2211,9 +2708,7 @@ Battle_RenderArmyInfo:
                 LD   L, A
                 LD   H, 0
                 CALL Battle_ArmyInfoDrawNum
-.noshots:       LD   HL, Battle_Status_End_DL         ; конец текстового блока
-                LD   BC, Battle_Status_End_DL_SIZE
-                JP   Render_CmdBufCopy
+.noshots:       JP   Battle_CopyStatusEnd             ; конец текстового блока
 
 ; ПКМ-справка: общий пролог (SOURCE и пр.) + тень + LAYOUT/SIZE/VERTEX окна + сброс SIZE_H.
 ; Портит всё.
@@ -2275,20 +2770,11 @@ Battle_RenderSettings:
 .okrel:         LD   HL, Battle_Settings_Post_DL     ; сброс SIZE_H (ловушка &511)
                 LD   BC, Battle_Settings_Post_DL_SIZE
                 CALL Render_CmdBufCopy
-                LD   HL, Battle_Status_Begin_DL      ; строка «Speed: N» — белый пролог
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                CALL Battle_CopyStatusBegin         ; строка «Speed: N» — белый пролог
                 LD   A, (BattleSpeedSetting)         ; запись = BattleSetValTab + (s−1)×5
                 DEC  A
-                LD   E, A
-                LD   D, 0
-                LD   L, A
-                LD   H, 0
-                ADD  HL, HL
-                ADD  HL, HL                          ; ×4
-                ADD  HL, DE                          ; ×5
                 LD   DE, BattleSetValTab
-                ADD  HL, DE
+                CALL Battle_Entry5Addr
                 PUSH HL
                 LD   DE, 3                           ; ширина маски (+3) → центрирование
                 ADD  HL, DE
@@ -2307,13 +2793,12 @@ Battle_RenderSettings:
                 LD   (ResPenY), HL
                 POP  HL
                 CALL Battle_DrawEvtSprite
-                LD   HL, Battle_Status_End_DL
-                LD   BC, Battle_Status_End_DL_SIZE
-                JP   Render_CmdBufCopy
+                JP   Battle_CopyStatusEnd
 
-; HL=число → DE = суммарная ширина его цифр в px (маски ArmyInfoDigitTab; для центрирования).
+; HL=число, DE=&digitTable[0].w → DE = суммарная ширина его цифр в px.
 ; Портит всё (Div16by8 портит B).
 Battle_ArmyInfoNumW:
+                LD   (BattleNumWidthBase), DE
                 XOR  A
                 LD   (ArmyInfoDigN), A
 .nws:           LD   C, 10
@@ -2335,7 +2820,7 @@ Battle_ArmyInfoNumW:
                 ADD  HL, HL
                 ADD  HL, HL                          ; d*4
                 ADD  HL, DE                          ; d*5
-                LD   DE, ArmyInfoDigitTab + 3        ; поле w
+                LD   DE, (BattleNumWidthBase)        ; поле w в выбранной 5-byte таблице
                 ADD  HL, DE
                 LD   A, (HL)
                 POP  DE
@@ -2411,29 +2896,35 @@ Battle_RenderWinText:
                 LD   BC, Battle_WinTitle_Begin_DL_SIZE
                 CALL Render_CmdBufCopy
                 JR   .wtpen
-.wtwhite:       LD   HL, Battle_Status_Begin_DL     ; белый пролог (потери) — та же палитра, что статус
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+.wtwhite:       CALL Battle_CopyResultStatusBegin   ; bright summary text over the faded arena
 .wtpen:         LD   HL, (BattleWinTextBuf + 6)     ; vx
                 LD   (ResPenX), HL
                 LD   HL, (BattleWinTextBuf + 8)     ; vy
                 LD   (ResPenY), HL
                 LD   HL, BattleWinTextBuf           ; спрайт (addr24,w,h с +0)
                 CALL Battle_DrawEvtSprite
-                LD   HL, Battle_Status_End_DL
-                LD   BC, Battle_Status_End_DL_SIZE
-                CALL Render_CmdBufCopy
+                CALL Battle_CopyStatusEnd
 .wtadv:         POP  BC
                 DJNZ .wtloop
                 RET
 BattleWinTextBuf: DEFS 11
+BattleLastSide   EQU BattleWinTextBuf              ; живёт только пока BattleResult=0
+BattleCombatSeed EQU BattleWinTextBuf + 1          ; word, отдельный от визуального BattleRndSeed
+BattleThrEMoved  EQU BattleWinTextBuf + 3          ; transient EvalThreat TR_MOVED
+BattleNoDeathLeft EQU BattleWinTextBuf + 4         ; auto-off после 50 раундов без потерь
+BattleDeathThisRound EQU BattleWinTextBuf + 5      ; в текущем раунде уменьшился count
+BattleNoDeathRound EQU BattleWinTextBuf + 6        ; последний round, проверенный side0 AI
+BattleCasKills   EQU BattleWinTextBuf              ; 4×word, только при BattleResult!=0 после RenderWinText
+BattleCasOccupied EQU BattleCasW                   ; сколько типов имеют ненулевые потери
+BattleCasCenterPtr EQU BattleTmpAnchX               ; result-only pointer в BattleCasualtyCenterTab
+BattleCasCenter EQU BattleTmpAnchY                  ; текущий центр колонки (FT vertex)
+BattleCasType   EQU BattleTmpVar                    ; текущий roster type в RTL-цикле
 
 ; ─── ПОТЕРИ БОЯ (faithful battle_dialogs.cpp:578-608) ────────────────────────────────────────────
 ;  Под «Attacker»/«Defender» — строка убитых: иконка MONS32 типа + счёт (killed = Init.count−State.count),
 ;  либо «None». killed уже в read-only BattleUnitStateInit (старт) минус BattleUnitState (текущий).
-CAS_GAP        EQU 2                              ; зазор иконка↔число (px)
-CAS_TYPEGAP    EQU 8                              ; зазор между типами (px)
-CAS_NUM_DY     EQU 12 * 16                        ; счёт ниже верха иконки (центровка по высоте, vertex)
+CAS_NUM_DY     EQU 742                           ; cy + 29 лог.px × 25.6 FT vertex
+CAS_NONE_DY    EQU -154                          ; empty line is cy - 6: +30 instead of populated +36
 Battle_RenderCasualties:
                 XOR  A                            ; сторона 0 = Attacker
                 CALL Battle_CountKilled
@@ -2446,12 +2937,16 @@ Battle_RenderCasualties:
                 LD   (ResPenY), HL
                 JP   Battle_DrawCasualtyBlock
 
-; A=сторона → BattleCasK0/K1 = суммарно убито по типам 0/1 (СНАПШОТ старта − State.count).
+; A=сторона → BattleCasKills[4] = убито по каждому roster-типу
+; (СНАПШОТ старта − State.count). Буфер алиасит WinText: итоговая строка уже нарисована.
 Battle_CountKilled:
                 LD   (BattleSideTmp), A
-                LD   HL, 0
-                LD   (BattleCasK0), HL
-                LD   (BattleCasK1), HL
+                LD   HL, BattleCasKills
+                LD   B, BATTLE_UNIT_COUNT * 2
+                XOR  A
+.ckzero:        LD   (HL), A
+                INC  HL
+                DJNZ .ckzero
                 LD   IX, BattleUnitState
                 LD   IY, BattleStartCnt           ; стартовые count (Init≠старт при бое с монстром)
                 LD   B, BATTLE_UNIT_COUNT
@@ -2466,16 +2961,20 @@ Battle_CountKilled:
                 LD   D, (IX+4)
                 OR   A
                 SBC  HL, DE                       ; HL = killed (≥0)
-                LD   A, (IX+0)                    ; тип 0/1
-                OR   A
-                JR   NZ, .ckt1
-                LD   DE, (BattleCasK0)
+                PUSH HL                            ; суммировать в kills[type]
+                LD   A, (IX+0)
+                CALL Battle_CasKillAddr
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
+                DEC  HL                            ; HL=&kills[type], DE=прежнее
+                EX   (SP), HL                      ; HL=killed, в стеке pointer
                 ADD  HL, DE
-                LD   (BattleCasK0), HL
-                JR   .cknext
-.ckt1:          LD   DE, (BattleCasK1)
-                ADD  HL, DE
-                LD   (BattleCasK1), HL
+                EX   (SP), HL                      ; HL=pointer, в стеке sum
+                POP  DE
+                LD   (HL), E
+                INC  HL
+                LD   (HL), D
 .cknext:        LD   DE, BATTLE_UNIT_STATE_SIZE
                 ADD  IX, DE
                 LD   DE, 2
@@ -2483,236 +2982,308 @@ Battle_CountKilled:
                 DJNZ .ckl
                 RET
 
-; Строка потерь по BattleCasK0/K1 на ResPenY: оба 0 → «None» по центру; иначе иконы+счёт по типам.
-Battle_DrawCasualtyBlock:
-                LD   HL, (BattleCasK0)
-                LD   DE, (BattleCasK1)
-                LD   A, H
-                OR   L
-                OR   D
-                OR   E
-                JP   Z, Battle_DrawCasNone        ; нет потерь стороны → «None» (далеко — JP, не JR)
-                ; --- ширина блока → BattleCasW (аккумулятор в памяти: Battle_NumPixW клобчет BC) ---
-                XOR  A
-                LD   (BattleCasW), A
-                LD   HL, (BattleCasK0)
-                LD   A, H
-                OR   L
-                JR   Z, .bw1
-                LD   A, 0
-                CALL Battle_CasTypeW              ; A = ширина типа0 (иконка+GAP+число)
-                LD   B, A
-                LD   A, (BattleCasW)
-                ADD  A, B
-                ADD  A, CAS_TYPEGAP
-                LD   (BattleCasW), A
-.bw1:           LD   HL, (BattleCasK1)
-                LD   A, H
-                OR   L
-                JR   Z, .bwe
-                LD   A, 1
-                CALL Battle_CasTypeW
-                LD   B, A
-                LD   A, (BattleCasW)
-                ADD  A, B
-                ADD  A, CAS_TYPEGAP
-                LD   (BattleCasW), A
-.bwe:           LD   A, (BattleCasW)
-                SUB  CAS_TYPEGAP                  ; убрать хвостовой зазор
-                ; ResPenX = (512 − W/2) × 16
-                SRL  A
-                LD   H, 0
-                LD   L, A
-                LD   DE, 512
-                EX   DE, HL                       ; HL=512, DE=W/2
-                OR   A
-                SBC  HL, DE
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; ×16 (vertex)
-                LD   (ResPenX), HL
-                LD   HL, Battle_Count_Begin_DL     ; пролог: палитра юнитов (нативно)
-                LD   BC, Battle_Count_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
-                LD   HL, (BattleCasK0)
-                LD   A, H
-                OR   L
-                JR   Z, .dr1
-                LD   A, 0
-                CALL Battle_DrawCasType
-.dr1:           LD   HL, (BattleCasK1)
-                LD   A, H
-                OR   L
-                JR   Z, .dre
-                LD   A, 1
-                CALL Battle_DrawCasType
-.dre:           LD   HL, Battle_Count_End_DL
-                LD   BC, Battle_Count_End_DL_SIZE
-                JP   Render_CmdBufCopy
-
-; A=тип, HL=число убитых → A = ширина [иконка + GAP + число] (px).
-Battle_CasTypeW:
-                LD   C, A                         ; C=тип
-                PUSH HL                           ; число
+; A=type 0..3 → HL=&BattleCasKills[type]. Портит A,DE,HL.
+Battle_CasKillAddr:
                 ADD  A, A
-                ADD  A, A
-                ADD  A, C                         ; тип*5
-                ADD  A, 3                         ; +поле w
                 LD   L, A
                 LD   H, 0
-                LD   DE, BattleCasualtyIconTab
+                LD   DE, BattleCasKills
                 ADD  HL, DE
-                LD   A, (HL)                      ; ширина иконы
-                ADD  A, CAS_GAP                   ; иконка + GAP
-                POP  HL                           ; число
-                PUSH AF                           ; сохранить (иконка+GAP)
-                CALL Battle_NumPixW               ; A = ширина числа (клобчет B,C)
-                LD   B, A
-                POP  AF
-                ADD  A, B
                 RET
 
-; A=тип (0/1): иконка MONS32[тип] + счёт BattleCasK<тип>, продвигает ResPenX (+CAS_TYPEGAP).
-Battle_DrawCasType:
-                LD   C, A                         ; C=тип
-                PUSH BC                           ; ★тип через стек: DrawEvtSprite ПОРТИТ C (ширина!)
-                                                  ;   — иначе выбор K0/K1 всегда падал в K1 (вечный «0»)
-                ADD  A, A
-                ADD  A, A
-                ADD  A, C                         ; тип*5
-                LD   L, A
-                LD   H, 0
-                LD   DE, BattleCasualtyIconTab
+; A=type 0..3 → HL=BattleCasKills[type]. Портит A,DE,HL.
+Battle_CasKillValue:
+                CALL Battle_CasKillAddr
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
+                EX   DE, HL
+                RET
+
+; Строка потерь по BattleCasKills[4] на ResPenY: все 0 → «None»; иначе exact
+; drawMiniMonsters: occupiedCount равных колонок, roster slots справа налево (right-to-left).
+Battle_DrawCasualtyBlock:
+                LD   HL, BattleCasKills
+                LD   B, BATTLE_UNIT_COUNT
+                XOR  A
+                LD   (BattleCasOccupied), A
+.cascount:      LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
+                INC  HL
+                LD   A, D
+                OR   E
+                JR   Z, .casempty
+                LD   A, (BattleCasOccupied)
+                INC  A
+                LD   (BattleCasOccupied), A
+.casempty:      DJNZ .cascount
+                LD   A, (BattleCasOccupied)
+                OR   A
+                JP   Z, Battle_DrawCasNone
+                DEC  A                            ; occupied 1..4 → center-subsequence 0..3
+                LD   E, A
+                LD   D, 0
+                LD   HL, GDBattleCasualtyCenterIndexTab
                 ADD  HL, DE
-                CALL Battle_DrawEvtSprite         ; иконка (ResPenX += icon_w)
-                LD   HL, (ResPenX)                ; зазор иконка↔число
-                LD   DE, CAS_GAP * 16
+                CALL GData_ReadByte
+                LD   E, A                         ; byte offset into DEFW center table
+                LD   D, 0
+                LD   HL, GDBattleCasualtyCenterTab
+                ADD  HL, DE
+                LD   (BattleCasCenterPtr), HL
+                LD   HL, Battle_WinDlg_PaletteSource ; casualties stay bright over the faded final arena
+                LD   BC, 4
+                CALL Render_CmdBufCopy
+                CALL Battle_CopyCountBegin         ; MONS32 + smallWhite заранее масштабированы ×1.6
+                LD   A, BATTLE_UNIT_COUNT - 1      ; Open обходит roster slots 3,2,1,0
+.casrtl:        LD   (BattleCasType), A
+                CALL Battle_CasKillValue
+                LD   A, H
+                OR   L
+                JR   Z, .casnext
+                LD   HL, (BattleCasCenterPtr)
+                CALL GData_ReadByte
+                LD   E, A
+                INC  HL
+                CALL GData_ReadByte
+                LD   D, A
+                INC  HL
+                LD   (BattleCasCenterPtr), HL
+                LD   HL, BATTLE_CAS_LINE_X
+                ADD  HL, DE
+                LD   (BattleCasCenter), HL
+                LD   A, (BattleCasType)
+                CALL Battle_DrawCasType
+.casnext:       LD   A, (BattleCasType)
+                DEC  A                            ; explicit RTL slot walk
+                JP   P, .casrtl
+                JP   Battle_CopyCountEnd
+
+; Legacy boundary name kept for the source-level reference contract; no tight block-width path exists.
+Battle_CasTypeW:
+; A=тип: MONS32 в exact posX/offsetY, затем smallWhite count по центру колонки.
+Battle_DrawCasType:
+                LD   (BattleCasType), A
+                LD   DE, GDBattleCasualtyOfsTab
+                CALL Battle_GDRec4
+                LD   HL, BattleAnchBuf
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)                      ; dx
+                INC  HL
+                PUSH HL                           ; ->dy
+                LD   HL, (BattleCasCenter)
                 ADD  HL, DE
                 LD   (ResPenX), HL
-                POP  BC                           ; C = тип (восстановлен)
-                LD   HL, (ResPenY)                ; счёт ниже на CAS_NUM_DY
+                POP  HL
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)                      ; dy
+                LD   HL, (ResPenY)
+                PUSH HL                           ; сохранить cy
+                ADD  HL, DE
+                LD   (ResPenY), HL
+                LD   A, (BattleCasType)
+                LD   DE, GDBattleCasualtyIconTab
+                CALL Battle_Entry5Addr
+                LD   DE, BattleFrameDescPtr
+                LD   C, 5
+                CALL Battle_GDCopy
+                LD   HL, BattleFrameDescPtr
+                CALL Battle_DrawEvtSprite
+                POP  HL
+                LD   (ResPenY), HL                ; вернуть cy
+                LD   A, (BattleCasType)
+                CALL Battle_CasKillValue
+                LD   DE, BattleCountDigitTab + 3
+                CALL Battle_ArmyInfoNumW           ; DE=Σ actual pre-scaled glyph widths
+                EX   DE, HL
+                ADD  HL, HL
+                ADD  HL, HL
+                ADD  HL, HL                       ; width/2 × 16 = width × 8
+                EX   DE, HL
+                LD   HL, (BattleCasCenter)
+                OR   A
+                SBC  HL, DE
+                LD   (ResPenX), HL
+                LD   HL, (ResPenY)
                 PUSH HL
                 LD   DE, CAS_NUM_DY
                 ADD  HL, DE
                 LD   (ResPenY), HL
-                LD   A, C
-                OR   A
-                JR   NZ, .n1
-                LD   HL, (BattleCasK0)
-                JR   .nd
-.n1:            LD   HL, (BattleCasK1)
-.nd:            CALL Battle_DrawNumLeft           ; число от ResPenX вправо
-                POP  HL                           ; восстановить базовый Y
+                LD   A, (BattleCasType)
+                CALL Battle_CasKillValue
+                CALL Battle_DrawNumLeft
+                POP  HL
                 LD   (ResPenY), HL
-                LD   HL, (ResPenX)                ; зазор между типами
-                LD   DE, CAS_TYPEGAP * 16
-                ADD  HL, DE
-                LD   (ResPenX), HL
-                RET
-
-; HL=число (>0) → A = ширина в px = (цифр) × ширина '0'.
-Battle_NumPixW:
-                CALL Num_DigitCount               ; A = число цифр
-                LD   B, A
-                LD   A, (BattleCountDigitTab+3)   ; ширина '0'
-                LD   C, A
-                XOR  A
-.npw:           ADD  A, C
-                DJNZ .npw
                 RET
 
 ; «None» по центру (×1.6 бел., статус-палитра). ResPenY уже задан.
 Battle_DrawCasNone:
+                LD   HL, (ResPenY)
+                LD   DE, CAS_NONE_DY
+                ADD  HL, DE
+                LD   (ResPenY), HL
                 LD   A, (BattleNoneSprite+3)      ; none_w
-                SRL  A
-                LD   H, 0
                 LD   L, A
-                LD   DE, 512
-                EX   DE, HL
-                OR   A
-                SBC  HL, DE                       ; 512 − w/2
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                LD   (ResPenX), HL
-                LD   HL, Battle_Status_Begin_DL   ; белая статус-палитра (нативно)
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                LD   H, 0
+                CALL Battle_SetCenteredPenX       ; (512 − w/2)×16
+                CALL Battle_CopyResultStatusBegin ; bright summary text over the faded arena
                 LD   HL, BattleNoneSprite
                 CALL Battle_DrawEvtSprite
-                LD   HL, Battle_Status_End_DL
-                LD   BC, Battle_Status_End_DL_SIZE
-                JP   Render_CmdBufCopy
+                JP   Battle_CopyStatusEnd
 
 ; Рендер летящей стрелы (faithful RedrawMissileAnimation): пред-масштаб ×1.6, палитра юнитов
-; (transform 256 нативно), перо = интерполир. позиция CurX/Y; кадр-направление BattleArrowDir.
+; (transform 256 нативно), перо = интерполир. top-left CurX/Y; BattleArrowDir=angle*2+side.
 Battle_RenderArrow:
                 LD   A, (BattleArrowActive)
                 OR   A
                 RET  Z
-                LD   HL, Battle_Count_Begin_DL
-                LD   BC, Battle_Count_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                CALL Battle_CopyCountBegin
                 LD   HL, (BattleArrowCurX)
                 LD   (ResPenX), HL
                 LD   HL, (BattleArrowCurY)
                 LD   (ResPenY), HL
-                LD   A, (BattleArrowDir)            ; запись = BattleArrowSrcTab + dir*5
-                LD   C, A
+                LD   A, (BattleArrowDir)            ; запись из GlobalData #91
+                LD   DE, GDBattleArrowSrcTab
+                CALL Battle_Entry5Addr
+                LD   DE, BattleFrameDescPtr          ; безопасный 5-byte render scratch
+                LD   C, 5
+                CALL Battle_GDCopy
+                LD   HL, BattleFrameDescPtr
+                CALL Battle_DrawEvtSprite
+                JP   Battle_CopyCountEnd
+
+; Copy C bytes from GlobalData #91 at HL to local DE.  Used for compact battle
+; metadata which no longer consumes the last bytes of the 16 KiB overlay.
+Battle_GDCopy:
+.loop:          CALL GData_ReadByte
+                LD   (DE), A
+                INC  HL
+                INC  DE
+                DEC  C
+                JR   NZ, .loop
+                RET
+
+; A=record index, DE=GlobalData base of four-byte (word,word) records.
+; Output is BattleAnchBuf, whose normal anchor caller is not live here.
+Battle_GDRec4:
                 ADD  A, A
                 ADD  A, A
-                ADD  A, C
                 LD   L, A
                 LD   H, 0
-                LD   DE, BattleArrowSrcTab
                 ADD  HL, DE
-                CALL Battle_DrawEvtSprite
-                LD   HL, Battle_Count_End_DL
-                LD   BC, Battle_Count_End_DL_SIZE
-                JP   Render_CmdBufCopy
+                LD   DE, BattleAnchBuf
+                LD   C, 4
+                JP   Battle_GDCopy
 
-; Эмит спрайта юнита: вариант=(BattleTmpVar), слот=(BattleAnimSlot) → SOURCE кадра (per-вариант,
-; зеркало = свой блоб) + LAYOUT/SIZE кадра (per-тип, общие для зеркала). Палитра/BEGIN — вызывающий.
+; Эмит спрайта юнита из компактной 7-байтной записи #91
+; {addr24,srcW,srcH,outW,outH}. SOURCE/LAYOUT/SIZE собираются в FIFO; side1
+; отражается FT812 TRANSFORM_A/C, второй pixel-копии нет.
 ; Портит A,BC,DE,HL.
 Battle_EmitUnitSprite:
                 LD   A, (BattleTmpVar)
+                SRL  A                             ; type = variant>>1
                 ADD  A, A
                 LD   L, A
                 LD   H, 0
-                LD   DE, BattleFrameSrcTab
+                LD   DE, BattleFrameDescTab
                 ADD  HL, DE
                 LD   E, (HL)
                 INC  HL
-                LD   D, (HL)                       ; DE = блок SOURCE варианта
+                LD   D, (HL)                       ; DE = descriptor block
+                PUSH DE
                 LD   A, (BattleAnimSlot)
                 LD   L, A
                 LD   H, 0
+                LD   E, L
+                LD   D, H                          ; DE = slot
                 ADD  HL, HL
-                ADD  HL, HL                        ; слот*4
+                ADD  HL, HL
+                ADD  HL, HL                        ; slot*8
+                OR   A
+                SBC  HL, DE                        ; slot*7
+                POP  DE
                 ADD  HL, DE
-                LD   BC, 4
-                CALL Render_CmdBufCopy             ; FT_BITMAP_SOURCE
+                LD   (BattleFrameDescPtr), HL
+                CALL GData_ReadByte
+                LD   E, A                          ; FT_BITMAP_SOURCE = #01:addr24
+                INC  HL
+                CALL GData_ReadByte
+                LD   D, A
+                INC  HL
+                CALL GData_ReadByte
+                INC  HL
+                LD   (BattleFrameDescPtr), HL      ; now points at srcW
+                LD   H, #01
+                LD   L, A
+                CALL Render_CmdBufWrite32
+                LD   HL, (BattleFrameDescPtr)
+                CALL GData_ReadByte
+                LD   (BattleFrameW), A
+                INC  HL
+                CALL GData_ReadByte
+                LD   (BattleFrameH), A
+                INC  HL
+                CALL GData_ReadByte
+                LD   (BattleFrameOutW), A
+                INC  HL
+                CALL GData_ReadByte
+                LD   (BattleFrameOutH), A
                 LD   A, (BattleTmpVar)
-                SRL  A                             ; тип = вариант>>1
-                ADD  A, A
+                AND  1
+                JR   NZ, .mirror
+                LD   HL, Battle_Unit_NormalXform_DL
+                LD   BC, Battle_Unit_NormalXform_DL_SIZE
+                CALL Render_CmdBufCopy
+                JR   .layout
+.mirror:        LD   HL, #1501                     ; FT_BITMAP_TRANSFORM_A -160 = #1501FF60
+                LD   DE, #FF60
+                CALL Render_CmdBufWrite32
+                LD   A, (BattleFrameW)             ; C=(w-1)<<8, command #17000000|C
+                DEC  A
+                LD   D, A
+                LD   E, 0
+                LD   HL, #1700
+                CALL Render_CmdBufWrite32
+.layout:        LD   A, (BattleFrameW)             ; BITMAP_LAYOUT PALETTED4444, srcW,srcH
+                LD   H, A
+                LD   L, 0
+                ADD  HL, HL                        ; srcW<<9
+                LD   A, (BattleFrameH)
+                OR   L
                 LD   L, A
-                LD   H, 0
-                LD   DE, BattleFrameLayTab
-                ADD  HL, DE
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)                       ; DE = блок LAYOUT/SIZE типа
-                LD   A, (BattleAnimSlot)
+                PUSH HL
+                LD   A, (BattleFrameW)
+                RLCA
+                AND  1
+                OR   #78
                 LD   L, A
-                LD   H, 0
+                LD   H, #07
+                POP  DE
+                CALL Render_CmdBufWrite32
+                LD   A, (BattleFrameOutW)          ; BITMAP_SIZE NEAREST/BORDER, outW,outH
+                LD   H, A
+                LD   L, 0
                 ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; слот*8
-                ADD  HL, DE
-                LD   BC, 8
-                JP   Render_CmdBufCopy             ; LAYOUT+SIZE (RET через JP)
+                LD   A, (BattleFrameOutH)
+                OR   L
+                LD   L, A
+                PUSH HL
+                LD   A, (BattleFrameOutW)
+                RLCA
+                AND  1
+                LD   L, A
+                LD   H, #08
+                POP  DE
+                JP   Render_CmdBufWrite32
+
+BattleFrameDescPtr: DEFW 0
+BattleFrameW:       DEFB 0
+BattleFrameH:       DEFB 0
+BattleFrameOutW:    DEFB 0
+BattleFrameOutH:    DEFB 0
 
 ; Вершина юнита ПО ОРИГИНАЛУ (GetTroopPosition): (BattleTmpAnchX/Y) + BattleFrameOfs[вариант][слот]
 ; → FT_VERTEX2F. Смещения per-кадр (ox/oy из ICN, reflect учтён в таблице) — данные в
@@ -2789,13 +3360,16 @@ Battle_SetCellAnchor:
 
 ; C=код группы (BATTLE_GRP_*), тип=(BattleTmpType) → HL=&seq {DEFB len, слоты...}. Z=1 если
 ; группы у типа нет (HL мусор). Портит A,DE,HL (B,C целы).
+                ASSERT BATTLE_NGROUPS == 22         ; множитель ниже обязан совпадать с генератором
 Battle_SeqAddr:
                 LD   A, (BattleTmpType)
+                LD   E, A
                 ADD  A, A
                 ADD  A, A                          ; тип*4
-                LD   E, A
-                ADD  A, A                          ; тип*8
-                ADD  A, E                          ; тип*12 (=BATTLE_NGROUPS)
+                ADD  A, E                          ; тип*5
+                ADD  A, A                          ; тип*10
+                ADD  A, E                          ; тип*11
+                ADD  A, A                          ; тип*22 (=BATTLE_NGROUPS)
                 ADD  A, C                          ; + группа
                 ADD  A, A                          ; *2 (DEFW)
                 LD   L, A
@@ -2854,13 +3428,102 @@ Battle_DivA:
                 LD   A, L
                 RET
 
-; 8-бит LFSR (poly #1D). Портит F.
+; Visual RNG, independent from combat. Reuse the same full-period 16-bit LCG,
+; but keep its seed in idle scratch so waiting at the UI never changes damage.
 Battle_Rand8:
-                LD   A, (BattleRndSeed)
-                ADD  A, A
-                JR   NC, .nox
-                XOR  #1D
-.nox:           LD   (BattleRndSeed), A
+                LD   HL, (BattleVisualSeed)
+                LD   D, H
+                LD   E, L
+                ADD  HL, HL
+                ADD  HL, HL
+                ADD  HL, DE                         ; state = state*5+1
+                INC  HL
+                LD   (BattleVisualSeed), HL
+                LD   A, H
+                RET
+
+; Независимый 16-битный full-period LCG для боевой механики (аппаратная адаптация PCG32).
+; Визуальный idle использует Battle_Rand8 и потому не меняет исход удара.
+Battle_CombatRand16:
+                PUSH DE
+                LD   HL, (BattleCombatSeed)
+                LD   D, H
+                LD   E, L
+                ADD  HL, HL
+                ADD  HL, HL
+                ADD  HL, DE                         ; state = state*5 + 1 (mod 65536)
+                INC  HL
+                LD   (BattleCombatSeed), HL
+                POP  DE
+                RET
+
+; Uniform inclusive [BattleAnlN1, BattleAnlN2]. Rejection убирает modulo bias;
+; min==max RNG не потребляет, как Rand::uniformIntDistribution в OpenHMM2.
+Battle_RollDamage:
+                LD   HL, (BattleAnlN2)
+                LD   DE, (BattleAnlN1)
+                OR   A
+                SBC  HL, DE                         ; range-1
+                LD   A, H
+                OR   L
+                JR   Z, .rdsame
+                LD   A, H
+                OR   A
+                JR   NZ, .rdwide                    ; range > 256
+                LD   C, L
+                INC  C                              ; range 2..256 (0 encodes 256)
+                JR   Z, .rd256
+                LD   A, C                           ; threshold = 256 % range
+                NEG
+.rdth:          CP   C
+                JR   C, .rdthok
+                SUB  C
+                JR   .rdth
+.rdthok:        LD   D, A
+.rddraw:        CALL Battle_CombatRand16
+                LD   A, H
+                CP   D
+                JR   C, .rddraw
+.rdmod:         CP   C
+                JR   C, .rdoff8
+                SUB  C
+                JR   .rdmod
+.rd256:         CALL Battle_CombatRand16
+                LD   A, H
+.rdoff8:        LD   E, A
+                LD   D, 0
+                LD   HL, (BattleAnlN1)
+                ADD  HL, DE
+                RET
+.rdwide:        INC  HL                             ; HL=range; 0 means full uint16 interval
+                LD   D, H
+                LD   E, L
+                LD   A, D
+                OR   E
+                JR   Z, .rdfull
+                LD   HL, 0                          ; threshold = 65536 % range
+                OR   A
+                SBC  HL, DE                         ; 65536-range (wrapped)
+.rdwth:         OR   A
+                SBC  HL, DE
+                JR   NC, .rdwth
+                ADD  HL, DE
+                LD   (BattleTmpRaw), HL             ; transient threshold
+.rdwdraw:       CALL Battle_CombatRand16
+                LD   BC, (BattleTmpRaw)
+                OR   A
+                SBC  HL, BC
+                JR   C, .rdwdraw                    ; discard biased low tail
+                ADD  HL, BC                         ; restore random value
+.rdwmod:        OR   A
+                SBC  HL, DE
+                JR   NC, .rdwmod
+                ADD  HL, DE                         ; remainder = unbiased offset
+                LD   DE, (BattleAnlN1)
+                ADD  HL, DE
+                RET
+.rdfull:        JP   Battle_CombatRand16
+.rdsame:        LD   HL, (BattleAnlN1)
                 RET
 
 ; A=индекс юнита, (BattleTmpType)=его тип → (BattleAnimSlot) ПО ОРИГИНАЛУ:
@@ -2884,6 +3547,15 @@ Battle_CalcAnimSlot:
 .nodeath:       LD   A, (BattleAtkActive)          ; атакует? → мейн/END фаза
                 OR   A
                 JR   Z, .noatk
+                CP   2                              ; END закончен: атакующий уже STATIC,
+                JR   NZ, .atkframes                 ; барьер ждёт только реакцию цели
+                LD   A, (BattleAtkUnit)
+                CP   B
+                JR   NZ, .noatk
+                LD   C, BATTLE_GRP_STATIC
+                LD   E, 0
+                JP   Battle_SeqSlot
+.atkframes:
                 LD   A, (BattleAtkUnit)
                 CP   B
                 JR   NZ, .noatk
@@ -2895,7 +3567,8 @@ Battle_CalcAnimSlot:
                 LD   A, (BattleAtkProg)
                 CALL Battle_DivA
                 LD   E, A
-                LD   C, BATTLE_GRP_ATTACK2
+                LD   A, (BattleAtkGroup)
+                LD   C, A
                 JR   .phase2
 .shoot:         LD   A, (BattleTmpType)            ; выстрел: idx = prog/shootTick (shootSpeed/len)
                 LD   HL, BattleShootTickTab
@@ -2906,7 +3579,8 @@ Battle_CalcAnimSlot:
                 LD   A, (BattleAtkProg)
                 CALL Battle_DivA
                 LD   E, A
-                LD   C, BATTLE_GRP_SHOOT2
+                LD   A, (BattleAtkGroup)
+                LD   C, A
 .phase2:        ; E=idx, C=мейн-группа; idx≥len(мейн) → END-группа (= мейн+1 в ANIM_GROUPS), idx−=len
                 PUSH DE
                 CALL Battle_SeqLen                 ; A = len мейн (C цел)
@@ -2927,7 +3601,7 @@ Battle_CalcAnimSlot:
                 LD   A, (BattleMoveUnit)
                 CP   B
                 JR   NZ, .nomove
-                LD   A, (BattleTmpType)            ; idx = (prog/moveTick) & 7 (len=8, 465мс/клетку)
+                LD   A, (BattleTmpType)            ; per-BIN move/custom-flight frame delay
                 LD   HL, BattleMoveTickTab
                 LD   E, A
                 LD   D, 0
@@ -2935,6 +3609,24 @@ Battle_CalcAnimSlot:
                 LD   C, (HL)
                 LD   A, (BattleMoveProg)
                 CALL Battle_DivA
+                LD   E, A
+                LD   A, (BattleMovePhase)
+                OR   A
+                JR   Z, .walk
+                DEC  A
+                JR   Z, .flyup
+                DEC  A
+                JR   Z, .flymain
+                LD   C, BATTLE_GRP_FLY_LAND
+                JP   Battle_SeqSlot
+.flyup:        LD   C, BATTLE_GRP_FLY_UP
+                JP   Battle_SeqSlot
+.flymain:      LD   A, E
+                AND  3
+                LD   E, A
+                LD   C, BATTLE_GRP_MOVE_MAIN
+                JP   Battle_SeqSlot
+.walk:         LD   A, E
                 AND  7
                 LD   E, A
                 LD   C, BATTLE_GRP_MOVE_MAIN
@@ -2969,25 +3661,34 @@ Battle_CalcAnimSlot:
                 LD   D, 0
                 JP   Battle_SeqSlot
 
-; E=юнит (D=0), (BattleTmpType)=тип: wait = IdleWaitMin[тип] + (rand8 & MASK)
-; (≈ idleDelay × 75..125% оригинала). Портит A,BC,HL (DE цел).
+; E=unit (D=0), BattleTmpType=type. Pick an exact inclusive millisecond
+; deadline from Open's [idleDelay*0.75, idleDelay*1.25] bounds. Battle_RollDamage
+; already implements unbiased 16-bit uniform distribution, so temporarily give
+; it the independent visual seed and restore the combat seed afterwards.
 Battle_SetIdleWait:
+                PUSH DE                             ; preserve unit index
                 LD   A, (BattleTmpType)
                 ADD  A, A
+                ADD  A, A                          ; four bytes per type: min,max
                 LD   L, A
                 LD   H, 0
-                LD   BC, BattleIdleWaitMinTab
-                ADD  HL, BC
-                LD   C, (HL)
-                INC  HL
-                LD   B, (HL)                       ; BC = min (тиков)
-                CALL Battle_Rand8
-                AND  BATTLE_IDLE_RND_MASK
-                LD   L, A
-                LD   H, 0
-                ADD  HL, BC
+                LD   DE, GDBattleIdleWaitBoundsTab
+                ADD  HL, DE
+                LD   DE, BattleAnlN1
+                LD   C, 4
+                CALL Battle_GDCopy                 ; N1=min, N2=max
+                LD   HL, (BattleCombatSeed)
+                PUSH HL
+                LD   HL, (BattleVisualSeed)
+                LD   (BattleCombatSeed), HL
+                CALL Battle_RollDamage              ; HL = uniform inclusive wait milliseconds
+                LD   DE, (BattleCombatSeed)
+                LD   (BattleVisualSeed), DE
+                POP  DE
+                LD   (BattleCombatSeed), DE
+                POP  DE                             ; unit index
                 LD   C, L
-                LD   B, H                          ; BC = wait
+                LD   B, H
                 LD   HL, BattleIdleWait
                 ADD  HL, DE
                 ADD  HL, DE                        ; + юнит*2
@@ -2996,17 +3697,34 @@ Battle_SetIdleWait:
                 LD   (HL), B
                 RET
 
-; Инициализация анимаций на входе в бой: сброс idle/wince, посев LFSR, паузы по типам.
+; Clear an interrupted idle animation. A=unit.
+Battle_ClearUnitIdle:
+                LD   E, A
+                LD   D, 0
+                LD   HL, BattleIdleGrp
+                ADD  HL, DE
+                LD   (HL), 0
+                LD   HL, BattleIdleIdx
+                ADD  HL, DE
+                LD   (HL), 0
+                RET
+
+; Initialise the shared 160-ms idle poll, contour pulse and per-unit deadlines.
 Battle_InitIdle:
                 LD   A, R
-                OR   1                             ; LFSR ≠ 0
-                LD   (BattleRndSeed), A
+                LD   L, A
+                XOR  #A5
+                LD   H, A
+                LD   (BattleVisualSeed), HL
                 XOR  A
+                LD   (BattleIdlePollTick), A
+                LD   (BattleContourTick), A
+                LD   (BattleContourCycle), A
                 LD   (BattleWinceActive), A
                 LD   (BattleArrowPend), A
                 LD   (BattleCorpsePass), A
-                LD   HL, BattleIdleGrp             ; Grp+Idx+Tick смежны → чистим разом
-                LD   B, BATTLE_UNIT_COUNT * 3
+                LD   HL, BattleIdleGrp             ; only per-unit group and frame index remain
+                LD   B, BATTLE_UNIT_COUNT * 2
 .clr:           LD   (HL), A
                 INC  HL
                 DJNZ .clr
@@ -3024,9 +3742,12 @@ Battle_InitIdle:
                 JR   C, .wl
                 RET
 
-; Фоновый тик анимаций (каждый кадр, независимо от хода/анимаций действия):
-; wince цели + per-юнит idle ПО ОРИГИНАЛУ (STATIC → редкий IDLE-вариант по priorities → STATIC).
+; Death/wince progress every display frame. The entire idle state machine is
+; polled only at BATTLE_IDLE_DELAY (160 ms at speed 4), exactly like OpenHMM2.
 Battle_AnimBgTick:
+                LD   A, (BattleDeathActive)        ; DEATH идёт параллельно attack-END
+                OR   A
+                CALL NZ, Battle_DeathAnimTick
                 LD   A, (BattleWinceActive)
                 OR   A
                 JR   Z, .nowince
@@ -3038,7 +3759,33 @@ Battle_AnimBgTick:
                 JR   C, .nowince
                 XOR  A
                 LD   (BattleWinceActive), A
-.nowince:       XOR  A
+.nowince:       ; contour colour changes at the same fixed 160-ms cadence, only
+                ; while a human owns an idle current unit.
+                CALL Battle_ActionActive
+                JR   NZ, .contdone
+                CALL Battle_AIControlsActive
+                OR   A
+                JR   NZ, .contdone
+                LD   A, (BattleContourTick)
+                INC  A
+                CP   8
+                JR   C, .contstore
+                XOR  A
+                LD   HL, BattleContourCycle
+                INC  (HL)
+                LD   A, (HL)
+                AND  7
+                LD   (HL), A
+                XOR  A
+.contstore:     LD   (BattleContourTick), A
+.contdone:      LD   A, (BattleIdlePollTick)
+                INC  A
+                LD   (BattleIdlePollTick), A
+                LD   HL, BattleIdleFrameTicks
+                CP   (HL)
+                RET  C
+                XOR  A
+                LD   (BattleIdlePollTick), A
 .iloop:         LD   (BattleIdleCur), A
                 CALL Battle_UnitAddr               ; HL = &{type,cell,side,count}
                 LD   A, (HL)
@@ -3056,27 +3803,40 @@ Battle_AnimBgTick:
                 LD   HL, BattleIdleGrp
                 ADD  HL, DE
                 LD   A, (HL)
+                LD   C, A                          ; C = current idle group (0=STATIC)
                 OR   A
-                JR   NZ, .playing
-                ; STATIC: wait−−; по нулю выбрать idle-вариант по порогам rand8 (priorities BIN)
+                JR   NZ, .playing                  ; RandomizedDelay is unset throughout IDLE
                 LD   HL, BattleIdleWait
                 ADD  HL, DE
                 ADD  HL, DE
-                LD   C, (HL)
+                LD   A, (HL)
                 INC  HL
-                LD   B, (HL)                       ; BC = wait
-                LD   A, B
-                OR   C
-                JR   Z, .pick                      ; страховка
-                DEC  BC
-                LD   (HL), B
+                OR   (HL)
+                JR   NZ, .countdown
+                CALL Battle_SetIdleWait            ; first STATIC poll after IDLE arms a fresh timer
+                JR   .inext
+.countdown:     DEC  HL                             ; low byte of an armed STATIC deadline
+                LD   A, (BattleIdleDelayMs)
+                LD   B, A
+                LD   A, (HL)
+                SUB  B
+                LD   (HL), A
+                INC  HL
+                LD   A, (HL)
+                SBC  A, 0
+                LD   (HL), A
+                JR   C, .expired_hi
                 DEC  HL
-                LD   (HL), C
-                LD   A, B
-                OR   C
-                JP   NZ, .inext
-.pick:          CALL Battle_Rand8
-                LD   C, A                          ; C = rand
+                OR   (HL)
+                JR   Z, .pick                      ; exact expiry leaves the unset 0 timer
+                JR   .inext                        ; STATIC and deadline still pending
+.expired_hi:    LD   (HL), 0                       ; clamp underflow; HL is high byte
+                DEC  HL
+                LD   (HL), 0
+.pick:          PUSH DE                             ; Battle_Rand8 использует DE как 16-битное состояние ГПСЧ
+                CALL Battle_Rand8
+                POP  DE                             ; вернуть допустимый индекс юнита 0..3
+                LD   C, A                          ; C = random high byte
                 LD   A, (BattleTmpType)            ; пороги = BattleIdleThreshTab[тип*3]
                 ADD  A, A
                 LD   L, A
@@ -3104,22 +3864,8 @@ Battle_AnimBgTick:
                 LD   HL, BattleIdleIdx
                 ADD  HL, DE
                 LD   (HL), 0
-                LD   HL, BattleIdleTick
-                ADD  HL, DE
-                LD   (HL), 0
-                JP   .inext
-.playing:       LD   C, A                          ; C = группа (1..3)
-                LD   HL, BattleIdleTick
-                ADD  HL, DE
-                LD   A, (HL)
-                INC  A
-                LD   (HL), A
-                PUSH HL                            ; кадр раз в BattleAnimTicks (120мс @ speed4)
-                LD   HL, BattleAnimTicks
-                CP   (HL)
-                POP  HL
-                JP   C, .inext
-                LD   (HL), 0
+                JR   .inext
+.playing:       ; one sequence frame per global idle poll
                 LD   HL, BattleIdleIdx
                 ADD  HL, DE
                 LD   A, (HL)
@@ -3130,13 +3876,12 @@ Battle_AnimBgTick:
                 CALL Battle_SeqLen                 ; A = len варианта (C цел)
                 POP  HL
                 POP  DE
-                CP   (HL)                          ; len vs новый idx
-                JR   Z, .iend                      ; idx==len → конец варианта
-                JP   NC, .inext                    ; idx<len → играем дальше
-.iend:          LD   HL, BattleIdleGrp             ; конец → STATIC + новая пауза
+                CP   (HL)
+                JR   Z, .iend
+                JR   NC, .inext                    ; idx < len
+.iend:          LD   HL, BattleIdleGrp             ; end -> STATIC; next poll arms RandomizedDelay
                 ADD  HL, DE
                 LD   (HL), 0
-                CALL Battle_SetIdleWait
 .inext:         LD   A, (BattleIdleCur)
                 INC  A
                 CP   BATTLE_UNIT_COUNT
@@ -3171,7 +3916,18 @@ Battle_DrawUnitsPass:
                 LD   (BattleUnitPtr), HL          ; продвинулись на BATTLE_UNIT_STATE_SIZE (5)
                 OR   C
                 JR   NZ, .alive
-                LD   A, (BattleDeathActive)         ; count==0: умирающий (анимация)?
+                LD   A, (BattleDeathPend)           ; lethal hit: не рисовать final corpse ДО DEATH frame 0
+                OR   A
+                JR   Z, .deathstarted
+                LD   A, (BattleRenderIdx)
+                LD   HL, BattleDeathUnit
+                CP   (HL)
+                JR   NZ, .deathstarted
+                LD   A, (BattleCorpsePass)          ; pending victim остаётся в live-pass
+                OR   A
+                JP   NZ, .uskip
+                JR   .draw_anim
+.deathstarted:  LD   A, (BattleDeathActive)         ; count==0: умирающий (анимация)?
                 OR   A
                 JR   Z, .corpse
                 LD   A, (BattleRenderIdx)
@@ -3194,7 +3950,7 @@ Battle_DrawUnitsPass:
                 LD   A, (HL)
                 INC  HL
                 OR   (HL)
-                JP   Z, .uskip
+                JR   Z, .uskip
                 LD   A, (BattleTmpType)             ; слот трупа = последний DEATH-кадр
                 LD   HL, BattleCorpseSlotTab
                 LD   E, A
@@ -3205,10 +3961,29 @@ Battle_DrawUnitsPass:
                 JR   .draw_common
 .alive:         LD   A, (BattleCorpsePass)          ; живой: не в трупном проходе
                 OR   A
-                JP   NZ, .uskip
+                JR   NZ, .uskip
 .draw_anim:     LD   A, (BattleRenderIdx)           ; слот по состоянию (смерть/атака/движение/wince/idle)
                 CALL Battle_CalcAnimSlot
-.draw_common:   LD   A, (BattleTmpType)             ; вариант = type*2+side
+.draw_common:   LD   A, (BattleMoveActive)          ; acting sprite faces its actual travel/attack direction
+                OR   A
+                JR   Z, .faceatk
+                LD   A, (BattleRenderIdx)
+                LD   HL, BattleMoveUnit
+                CP   (HL)
+                JR   NZ, .faceatk
+                LD   A, (BattleActionFacing)
+                LD   (BattleTmpSide), A
+                JR   .faceok
+.faceatk:       LD   A, (BattleAtkActive)
+                OR   A
+                JR   Z, .faceok
+                LD   A, (BattleRenderIdx)
+                LD   HL, BattleAtkUnit
+                CP   (HL)
+                JR   NZ, .faceok
+                LD   A, (BattleActionFacing)
+                LD   (BattleTmpSide), A
+.faceok:        LD   A, (BattleTmpType)             ; вариант = type*2+facing
                 ADD  A, A
                 LD   C, A
                 LD   A, (BattleTmpSide)
@@ -3222,10 +3997,7 @@ Battle_DrawUnitsPass:
                 LD   HL, BattleMoveUnit
                 CP   (HL)
                 JR   NZ, .anchcell
-                LD   HL, (BattleMoveCurX)
-                LD   (BattleTmpAnchX), HL
-                LD   HL, (BattleMoveCurY)
-                LD   (BattleTmpAnchY), HL
+                CALL Battle_SetMovingAnchor
                 JR   .vtx
 .anchcell:      LD   A, (BattleTmpCell)
                 CALL Battle_SetCellAnchor
@@ -3238,85 +4010,205 @@ Battle_DrawUnitsPass:
                 JP   NZ, .uloop
                 RET
 
-; Запустить анимацию движения активного юнита из его клетки в BattleMoveDestCell.
-; ПО ОРИГИНАЛУ: длительность пропорциональна дистанции (BIN moveSpeed 465мс/клетку):
-; steps = max(|dX|,|dY|)/BATTLE_MOVE_VEL (48 v-ед/тик ≈ 44px-клетка за 23 тика), кламп 12..120.
-; Интерполируется ЯКОРЬ (низ-центр); кадр добавляет своё смещение.
+; Ground movement follows the exact BFS parent chain one cell at a time. The
+; MOVE ICN already carries horizontal displacement, so only Open's diagonal
+; half-X/frame-midpoint-Y correction is added. Sprite uses explicit flight phases.
 Battle_StartMove:
                 LD   A, (BattleActiveUnit)
                 LD   (BattleMoveUnit), A
+                CALL Battle_ClearUnitIdle
+                LD   A, (BattleMoveUnit)
                 CALL Battle_UnitAddr
-                LD   A, (HL)                        ; тип
+                LD   A, (HL)
                 LD   (BattleTmpType), A
                 INC  HL
-                LD   A, (HL)                        ; from-клетка
-                LD   (BattleMoveSrcCell), A         ; запомнить src для строки «Moved …: from [src] to [dst].»
-                CALL Battle_CellAnchorAddr          ; HL = &anchor[from]
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)
-                LD   (BattleMoveCurX), DE           ; Cur = якорь from
-                INC  HL
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)
-                LD   (BattleMoveCurY), DE
+                LD   A, (HL)
+                LD   (BattleMoveSrcCell), A
+                LD   A, (BattleTmpType)
+                CP   2
+                JP   Z, Battle_StartFly
+                CALL Battle_ComputeReachable
+                CALL Battle_BuildReachRanks
+                XOR  A
+                LD   (BattleCautLen), A
                 LD   A, (BattleMoveDestCell)
-                CALL Battle_CellAnchorAddr          ; HL = &anchor[dest]
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)
-                INC  HL
-                PUSH HL                             ; &anchor.y dest
-                LD   HL, (BattleMoveCurX)
-                EX   DE, HL                         ; HL=toX, DE=fromX
-                OR   A
-                SBC  HL, DE
-                LD   (BattleMoveStepX), HL          ; временно dX
-                POP  HL
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)
-                LD   HL, (BattleMoveCurY)
-                EX   DE, HL                         ; HL=toY, DE=fromY
-                OR   A
-                SBC  HL, DE
-                LD   (BattleMoveStepY), HL          ; временно dY
-                ; steps = max(|dX|,|dY|) / BATTLE_MOVE_VEL, кламп 12..120
-                CALL Battle_Abs16                   ; HL = |dY|
-                PUSH HL
-                LD   HL, (BattleMoveStepX)
-                CALL Battle_Abs16                   ; HL = |dX|
-                POP  DE
-                OR   A                              ; max(|dX|,|dY|)
-                SBC  HL, DE
-                ADD  HL, DE                         ; сравнить, HL восстановлен
-                JR   NC, .xmax
-                EX   DE, HL
-.xmax:          LD   A, (BattleMoveVel)
                 LD   C, A
-                CALL Battle_Div16by8                ; HL = дистанция/скорость
-                LD   A, H
-                OR   A
-                JR   NZ, .clhi                      ; >255 → кламп сверху
-                LD   A, L
-                CP   121
-                JR   C, .cklo
-.clhi:          LD   A, 120
-.cklo:          CP   12
-                JR   NC, .stok
-                LD   A, 12
-.stok:          LD   (BattleMoveSteps), A
-                LD   C, A                           ; шаги = делитель
-                LD   HL, (BattleMoveStepX)          ; stepX = dX/steps (знак.)
-                CALL Battle_SDiv16by8
+.path:          LD   A, (BattleCautLen)
+                LD   E, A
+                LD   D, 0
+                LD   HL, BattleCautPath
+                ADD  HL, DE
+                LD   (HL), C                        ; dest ... first step
+                INC  A
+                LD   (BattleCautLen), A
+                LD   A, C
+                CALL Battle_ReachParent
+                JR   Z, .pathdone
+                LD   C, A
+                JR   .path
+.pathdone:      LD   A, (BattleCautLen)
+                DEC  A
+                LD   (BattleMovePathIdx), A
+                JP   Battle_SetupGroundStep
+
+Battle_SetupGroundStep:
+                LD   A, (BattleMoveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   (BattleTmpType), A
+                INC  HL
+                LD   A, (HL)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   (BattleMoveCurX), HL
+                LD   HL, (BattleAnchBuf + 2)
+                LD   (BattleMoveCurY), HL
+                LD   A, (BattleMovePathIdx)
+                LD   HL, BattleCautPath
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
                 LD   (BattleMoveStepX), HL
-                LD   HL, (BattleMoveStepY)
-                CALL Battle_SDiv16by8
+                LD   HL, (BattleAnchBuf + 2)
                 LD   (BattleMoveStepY), HL
+                CALL Battle_SetMoveFacing
+                LD   A, (BattleMoveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   HL, BattleMoveTickTab
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                ADD  A, A
+                ADD  A, A
+                ADD  A, A                          ; 8 MOVE_MAIN frames
+                LD   (BattleMoveSteps), A
                 XOR  A
                 LD   (BattleMoveProg), A
+                LD   (BattleMovePhase), A
+                INC  A
+                LD   (BattleMoveActive), A
+                RET
+
+Battle_SetMoveFacing:
+                LD   HL, (BattleMoveStepX)
+                LD   DE, (BattleMoveCurX)
+                OR   A
+                SBC  HL, DE
+                LD   A, 0                            ; right
+                JR   NC, .face
+                INC  A                               ; left
+.face:
+                LD   (BattleActionFacing), A
+                RET
+
+; Compute the moving anchor for the frame selected by BattleMoveProg.
+Battle_SetMovingAnchor:
+                LD   HL, (BattleMoveCurX)
+                LD   (BattleTmpAnchX), HL
+                LD   HL, (BattleMoveCurY)
+                LD   (BattleTmpAnchY), HL
+                LD   A, (BattleMovePhase)
+                CP   2
+                JP   Z, Battle_FlySetMovingAnchor    ; four frame-midpoint positions per segment
+                OR   A
+                RET  NZ                              ; takeoff/landing stay at their exact endpoint
+                LD   HL, (BattleMoveStepY)
+                LD   DE, (BattleMoveCurY)
+                OR   A
+                SBC  HL, DE
+                RET  Z                               ; horizontal: ICN x carries the whole step
+                LD   A, (BattleMoveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   HL, BattleMoveTickTab
+                CALL Battle_IdxByte
+                LD   C, (HL)
+                LD   A, (BattleMoveProg)
+                CALL Battle_DivA
+                AND  7
+                LD   (BattleTmpRow), A               ; MOVE frame
+                ADD  A, A
+                LD   E, A
+                LD   D, 0
+                LD   HL, GDBattleMoveDiagYTab
+                ADD  HL, DE
+                CALL GData_ReadByte
+                LD   E, A
+                INC  HL
+                CALL GData_ReadByte
+                LD   D, A
+                LD   HL, (BattleMoveStepY)
+                LD   BC, (BattleMoveCurY)
+                OR   A
+                SBC  HL, BC
+                BIT  7, H
+                JR   Z, .yadd
+                EX   DE, HL
+                CALL Battle_Neg16
+                EX   DE, HL
+.yadd:          LD   HL, (BattleTmpAnchY)
+                ADD  HL, DE
+                LD   (BattleTmpAnchY), HL
+                LD   A, (BattleTmpType)
+                ADD  A, A
+                ADD  A, A
+                ADD  A, A
+                ADD  A, A                           ; type*16 bytes
+                LD   C, A
+                LD   A, (BattleTmpRow)
+                ADD  A, A
+                ADD  A, C
+                LD   E, A
+                LD   D, 0
+                LD   HL, GDBattleMoveDiagXTab
+                ADD  HL, DE
+                CALL GData_ReadByte
+                LD   E, A
+                INC  HL
+                CALL GData_ReadByte
+                LD   D, A
+                LD   HL, (BattleMoveStepX)
+                LD   BC, (BattleMoveCurX)
+                OR   A
+                SBC  HL, BC
+                BIT  7, H
+                JR   NZ, .xadd                      ; left: anchor += correction
+                EX   DE, HL                         ; right: anchor -= correction
+                CALL Battle_Neg16
+                EX   DE, HL
+.xadd:          LD   HL, (BattleTmpAnchX)
+                ADD  HL, DE
+                LD   (BattleTmpAnchX), HL
+                RET
+
+Battle_StartFly:
+                LD   A, (BattleMoveSrcCell)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   (BattleMoveCurX), HL
+                LD   HL, (BattleAnchBuf + 2)
+                LD   (BattleMoveCurY), HL
+                LD   A, (BattleMoveDestCell)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   (BattleArrowEndX), HL           ; final landing anchor
+                LD   (BattleMoveStepX), HL
+                LD   HL, (BattleAnchBuf + 2)
+                LD   (BattleArrowEndY), HL
+                LD   (BattleMoveStepY), HL
+                CALL Battle_SetMoveFacing
                 LD   A, 1
+                LD   (BattleMovePhase), A            ; FLY_UP [2,3]
+                LD   A, (BattleTmpType)
+                LD   HL, BattleMoveTickTab
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                ADD  A, A                            ; two takeoff frames
+                LD   (BattleMoveSteps), A
+                XOR  A
+                LD   (BattleMoveProg), A
+                INC  A
                 LD   (BattleMoveActive), A
                 RET
 
@@ -3342,28 +4234,270 @@ Battle_SDiv16by8:
                 CALL Battle_Div16by8
                 JP   Battle_Neg16
 
-; Тик анимации движения (каждый кадр): двигать позицию; по приходу — поставить клетку, ударить, ход дальше.
-Battle_MoveTick:
-                LD   HL, (BattleMoveCurX)
-                LD   DE, (BattleMoveStepX)
+; Exact integer error distribution for getLinePoints-style paths.  The battle
+; overlay first computes BattleArrowSteps, then this helper turns Cur/End into
+; a signed quotient plus a remainder for each axis.  Coordinates on screen are
+; positive, so a negative delta must start with error=steps-1: this reproduces
+; floor(start + delta*i/steps), rather than repeatedly adding one truncated
+; quotient and leaving a visible snap at the endpoint.
+Battle_LineInitDDA:
+                XOR  A
+                LD   (BattleLineSigns), A
+                LD   HL, (BattleArrowEndX)
+                LD   DE, (BattleArrowCurX)
+                OR   A
+                SBC  HL, DE
+                BIT  7, H
+                JR   Z, .xabs
+                LD   A, 1
+                LD   (BattleLineSigns), A
+                CALL Battle_Neg16
+.xabs:          LD   A, (BattleArrowSteps)
+                LD   C, A
+                CALL Battle_Div16by8                 ; HL=|dx|/n, A=remainder
+                LD   (BattleLineRemX), A
+                LD   A, (BattleLineSigns)
+                BIT  0, A
+                JR   Z, .xquot
+                CALL Battle_Neg16
+.xquot:         LD   (BattleArrowStepX), HL
+                XOR  A
+                LD   (BattleLineErrX), A
+                LD   A, (BattleLineSigns)
+                BIT  0, A
+                JR   Z, .yaxis
+                LD   A, (BattleArrowSteps)
+                DEC  A
+                LD   (BattleLineErrX), A
+.yaxis:         LD   HL, (BattleArrowEndY)
+                LD   DE, (BattleArrowCurY)
+                OR   A
+                SBC  HL, DE
+                BIT  7, H
+                JR   Z, .yabs
+                LD   A, (BattleLineSigns)
+                OR   2
+                LD   (BattleLineSigns), A
+                CALL Battle_Neg16
+.yabs:          LD   A, (BattleArrowSteps)
+                LD   C, A
+                CALL Battle_Div16by8
+                LD   (BattleLineRemY), A
+                LD   A, (BattleLineSigns)
+                BIT  1, A
+                JR   Z, .yquot
+                CALL Battle_Neg16
+.yquot:         LD   (BattleArrowStepY), HL
+                XOR  A
+                LD   (BattleLineErrY), A
+                LD   A, (BattleLineSigns)
+                BIT  1, A
+                RET  Z
+                LD   A, (BattleArrowSteps)
+                DEC  A
+                LD   (BattleLineErrY), A
+                RET
+
+; Advance Cur by one DDA interval, distributing the saved remainders.  The
+; caller assigns End explicitly for its last interval as OpenHMM2 does.
+Battle_LineAdvanceDDA:
+                LD   HL, (BattleArrowCurX)
+                LD   DE, (BattleArrowStepX)
                 ADD  HL, DE
+                LD   A, (BattleLineErrX)
+                LD   C, A
+                LD   A, (BattleLineRemX)
+                ADD  A, C
+                LD   C, A
+                LD   A, (BattleArrowSteps)
+                LD   E, A
+                LD   A, C
+                CP   E
+                JR   C, .xstore
+                SUB  E
+                LD   C, A
+                LD   A, (BattleLineSigns)
+                BIT  0, A
+                JR   NZ, .xdec
+                INC  HL
+                JR   .xstore
+.xdec:          DEC  HL
+.xstore:        LD   A, C
+                LD   (BattleLineErrX), A
+                LD   (BattleArrowCurX), HL
+                LD   HL, (BattleArrowCurY)
+                LD   DE, (BattleArrowStepY)
+                ADD  HL, DE
+                LD   A, (BattleLineErrY)
+                LD   C, A
+                LD   A, (BattleLineRemY)
+                ADD  A, C
+                LD   C, A
+                LD   A, (BattleArrowSteps)
+                LD   E, A
+                LD   A, C
+                CP   E
+                JR   C, .ystore
+                SUB  E
+                LD   C, A
+                LD   A, (BattleLineSigns)
+                BIT  1, A
+                JR   NZ, .ydec
+                INC  HL
+                JR   .ystore
+.ydec:          DEC  HL
+.ystore:        LD   A, C
+                LD   (BattleLineErrY), A
+                LD   (BattleArrowCurY), HL
+                RET
+
+; Prepare one Sprite flight segment: Cur is the previous Open line point and
+; Step is the next one.  Renderer interpolates the four MOVE_MAIN frames at
+; 1/8, 3/8, 5/8 and 7/8 between these endpoints.
+Battle_FlyNextSegment:
+                LD   HL, (BattleArrowCurX)
                 LD   (BattleMoveCurX), HL
-                LD   HL, (BattleMoveCurY)
-                LD   DE, (BattleMoveStepY)
-                ADD  HL, DE
+                LD   HL, (BattleArrowCurY)
                 LD   (BattleMoveCurY), HL
+                CALL Battle_LineAdvanceDDA
+                LD   HL, (BattleArrowCurX)
+                LD   (BattleMoveStepX), HL
+                LD   HL, (BattleArrowCurY)
+                LD   (BattleMoveStepY), HL
+                XOR  A
+                LD   (BattleMoveProg), A
+                RET
+
+; Sprite cruise anchor for the currently selected frame.  OpenHMM2 advances
+; movementProgress only when the four-frame MOVE_MAIN animation advances; it
+; does not slide the unit every 20 ms while the same frame is displayed.
+Battle_FlySetMovingAnchor:
+                LD   A, (BattleMoveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   HL, BattleMoveTickTab
+                CALL Battle_IdxByte
+                LD   C, (HL)
                 LD   A, (BattleMoveProg)
+                CALL Battle_DivA
+                AND  3
+                ADD  A, A
+                INC  A                               ; numerator 1,3,5,7 over 8
+                LD   (BattleTmpRow), A
+                LD   C, A
+                LD   HL, (BattleMoveStepX)
+                LD   DE, (BattleMoveCurX)
+                OR   A
+                SBC  HL, DE                          ; signed segment dx
+                EX   DE, HL
+                LD   HL, 0
+                LD   B, C
+.fxmul:         ADD  HL, DE
+                DJNZ .fxmul
+                LD   C, 8
+                CALL Battle_SDiv16by8
+                LD   DE, (BattleMoveCurX)
+                ADD  HL, DE
+                LD   (BattleTmpAnchX), HL
+                LD   HL, (BattleMoveStepY)
+                LD   DE, (BattleMoveCurY)
+                OR   A
+                SBC  HL, DE
+                EX   DE, HL
+                LD   HL, 0
+                LD   A, (BattleTmpRow)
+                LD   B, A
+.fymul:         ADD  HL, DE
+                DJNZ .fymul
+                LD   C, 8
+                CALL Battle_SDiv16by8
+                LD   DE, (BattleMoveCurY)
+                ADD  HL, DE
+                LD   (BattleTmpAnchY), HL
+                RET
+
+; Tick one ground cell or one Sprite flight phase.
+Battle_MoveTick:
+.progress:      LD   A, (BattleMoveProg)
                 INC  A
                 LD   (BattleMoveProg), A
                 LD   HL, BattleMoveSteps
                 CP   (HL)
-                RET  C                              ; ещё едет
-                LD   A, (BattleMoveUnit)            ; ПРИБЫЛ: unit.cell = dest
+                RET  C
+                LD   A, (BattleMovePhase)
+                OR   A
+                JR   Z, .grounddone
+                DEC  A
+                JR   Z, .flycruise
+                DEC  A
+                JP   Z, .flystepdone
+                JP   .flydone                       ; landing completed
+.grounddone:    LD   A, (BattleMovePathIdx)
+                LD   HL, BattleCautPath
+                CALL Battle_IdxByte
+                LD   C, (HL)                        ; reached this exact path cell
+                LD   A, (BattleMoveUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   (HL), C
+                LD   A, (BattleMovePathIdx)
+                OR   A
+                JP   Z, .finish
+                DEC  A
+                LD   (BattleMovePathIdx), A
+                JP   Battle_SetupGroundStep
+.flycruise:    LD   HL, (BattleMoveCurX)            ; line interval count at 57 logical px
+                LD   (BattleArrowCurX), HL
+                LD   HL, (BattleMoveCurY)
+                LD   (BattleArrowCurY), HL
+                LD   A, BATTLE_SPRITE_FLIGHT_STEP
+                LD   (BattleArrowStepLen), A
+                CALL Battle_LineCalcSteps
+                CALL Battle_LineInitDDA
+                XOR  A
+                LD   (BattleMovePathIdx), A          ; completed cruise segments
+                LD   A, (BattleMoveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   HL, BattleMoveTickTab
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                ADD  A, A
+                ADD  A, A                           ; 4 cruise frames per segment
+                LD   (BattleMoveSteps), A
+                LD   A, 2
+                LD   (BattleMovePhase), A
+                JP   Battle_FlyNextSegment
+.flystepdone:  LD   A, (BattleMovePathIdx)
+                INC  A
+                LD   (BattleMovePathIdx), A
+                LD   HL, BattleArrowSteps
+                CP   (HL)
+                JP   C, Battle_FlyNextSegment
+.flyland:      LD   HL, (BattleArrowEndX)           ; exact endpoint before landing
+                LD   (BattleMoveCurX), HL
+                LD   HL, (BattleArrowEndY)
+                LD   (BattleMoveCurY), HL
+                LD   A, (BattleMoveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   HL, BattleMoveTickTab
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                ADD  A, A
+                ADD  A, A                           ; [4,8,2,STATIC]
+                LD   (BattleMoveSteps), A
+                XOR  A
+                LD   (BattleMoveProg), A
+                LD   A, 3
+                LD   (BattleMovePhase), A
+                RET
+.flydone:      LD   A, (BattleMoveUnit)
                 CALL Battle_UnitAddr
                 INC  HL
                 LD   A, (BattleMoveDestCell)
                 LD   (HL), A
-                XOR  A
+.finish:       XOR  A
                 LD   (BattleMoveActive), A
                 LD   A, (BattlePendAttack)          ; по приходу — атаковать, если стал соседом
                 OR   A
@@ -3378,10 +4512,220 @@ Battle_MoveTick:
 ; Запустить анимацию атаки активного по BattleTargetUnit (флаги WasMelee/MeleePen уже выставил
 ; AttackAllowed). ПО ОРИГИНАЛУ: тайминги из BattleAtkTimTab (пик=контакт=конец мейн-фазы,
 ; мили ATTACK2+END @120мс, выстрел SHOOT2+END @shootSpeed/len). Урон в ПИКЕ (Battle_AtkTick);
-; по завершении — ответка + ход. Стрела запускается тиком (пик−32) — долетает точно к урону.
+; по завершении — ответка + ход. Projectile идёт ПОСЛЕ SHOOT-main, до урона.
+; Melee direction is row-based. Ranged direction and 9-frame missile angle use
+; the corrected OpenHMM2 FRONT probe and exact rational boundaries for this grid.
+Battle_SelectAttackAnim:
+                LD   A, (BattleWasMelee)
+                OR   A
+                JR   Z, .ranged
+                LD   A, (BattleActiveUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   L, (HL)
+                LD   H, 0
+                LD   C, 11
+                CALL Battle_Div16by8               ; L = attacker row
+                PUSH HL
+                LD   A, (BattleTargetUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   L, (HL)
+                LD   H, 0
+                LD   C, 11
+                CALL Battle_Div16by8               ; L = target row
+                POP  DE                            ; E = attacker row
+                LD   A, L
+                CP   E
+                LD   A, 1                          ; FRONT
+                JR   Z, .dir
+                LD   A, 0                          ; TOP
+                JR   C, .dir
+                LD   A, 2                          ; BOTTOM
+.dir:           LD   (BattleAtkDir), A
+                JR   .group
+.ranged:        CALL Battle_SelectShotAngle
+.group:         LD   A, (BattleAtkDir)
+                ADD  A, A                          ; group offset = dir*2
+                LD   C, A
+                LD   A, (BattleWasMelee)
+                OR   A
+                LD   A, BATTLE_GRP_SHOOT1
+                JR   Z, .base
+                LD   A, BATTLE_GRP_ATTACK1
+.base:          ADD  A, C
+                LD   (BattleAtkGroup), A
+                ; Sprite centre ATTACK2 frames 28/29 are deliberately streamed
+                ; to make persistent RAM_G room for the literal CMSECO cursors.
+                CP   BATTLE_GRP_ATTACK2
+                JR   NZ, .not_attack2
+                LD   A, (BattleActiveUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                CP   2                             ; only Sprite centre uses streamed frames
+                RET  NZ
+                JP   Battle_EnsureActionCache
+.not_attack2:   CP   BATTLE_GRP_SHOOT2
+                RET  Z                             ; Archer centre remains resident
+                JP   Battle_EnsureActionCache
+
+; Exact for all 99x99 current-roster pairs against OpenHMM2 GetAngle/getProjectileID.
+; Probe=(attacker anchor +16,-52); same row is forced FRONT/frame4.
+Battle_SelectShotAngle:
+                LD   A, (BattleActiveUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   A, (HL)
+                LD   (BattleTmpCell), A             ; attacker cell
+                CALL Battle_CellRowCol
+                LD   A, B
+                LD   (BattleTmpRow), A
+                LD   A, (BattleTargetUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   (BattleTmpType), A             ; target type
+                INC  HL
+                LD   A, (HL)
+                LD   (BattleFindCell), A             ; target cell
+                CALL Battle_CellRowCol
+                LD   A, (BattleTmpRow)
+                CP   B
+                JP   Z, .front
+                LD   A, (BattleTmpCell)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   DE, 410                        ; round(+16 * 25.6)
+                ADD  HL, DE
+                LD   (BattleArrowCurX), HL
+                LD   HL, (BattleAnchBuf + 2)
+                LD   DE, -1331                      ; round(-52 * 25.6)
+                ADD  HL, DE
+                LD   (BattleArrowCurY), HL
+                LD   A, (BattleFindCell)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   (BattleArrowEndX), HL
+                LD   A, (BattleTmpType)
+                ADD  A, A
+                LD   E, A
+                LD   D, 0
+                LD   HL, BattleTargetCenterYTab
+                ADD  HL, DE
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
+                LD   HL, (BattleAnchBuf + 2)
+                ADD  HL, DE
+                LD   (BattleArrowEndY), HL
+                LD   HL, (BattleArrowEndX)
+                LD   DE, (BattleArrowCurX)
+                OR   A
+                SBC  HL, DE
+                CALL Battle_Abs16
+                LD   (BattleArrowStepX), HL         ; ax
+                LD   HL, (BattleArrowEndY)
+                LD   DE, (BattleArrowCurY)
+                OR   A
+                SBC  HL, DE                         ; signed screen dy
+                LD   A, 1                           ; below/negative angle
+                BIT  7, H
+                JR   Z, .sign
+                XOR  A                              ; above/positive angle
+.sign:          LD   (BattleArrowSign), A
+                CALL Battle_Abs16
+                LD   (BattleArrowStepY), HL         ; ay
+                LD   A, 15                          ; |angle| >= 25: 15*ay >= 7*ax
+                LD   C, 7
+                CALL Battle_ArrowCmpMul
+                OR   A
+                JR   Z, .frontdir
+                LD   A, (BattleArrowSign)
+                OR   A
+                LD   A, 0
+                JR   Z, .setdir
+                LD   A, 2
+                JR   .setdir
+.frontdir:      LD   A, 1
+.setdir:        LD   (BattleAtkDir), A
+                LD   A, 7                           ; band0: 7*ay >= 17*ax
+                LD   C, 17
+                CALL Battle_ArrowCmpMul
+                OR   A
+                JR   NZ, .f0
+                LD   A, 25                          ; band1: 25*ay >= 18*ax
+                LD   C, 18
+                CALL Battle_ArrowCmpMul
+                OR   A
+                JR   NZ, .f1
+                LD   A, 29                          ; band2: 29*ay >= 12*ax
+                LD   C, 12
+                CALL Battle_ArrowCmpMul
+                OR   A
+                JR   NZ, .f2
+                LD   A, 6                           ; band3: 6*ay >= ax
+                LD   C, 1
+                CALL Battle_ArrowCmpMul
+                OR   A
+                JR   NZ, .f3
+                LD   A, 4
+                JR   .frame
+.f0:           XOR  A
+                JR   .frame
+.f1:           LD   A, 1
+                JR   .frame
+.f2:           LD   A, 2
+                JR   .frame
+.f3:           LD   A, 3
+.frame:        LD   C, A
+                LD   A, (BattleArrowSign)
+                OR   A
+                LD   A, C
+                JR   Z, .frameok
+                LD   A, 8
+                SUB  C                              ; negative-angle symmetric frame
+.frameok:      ADD  A, A
+                LD   C, A                           ; frame*2
+                JR   .side
+.front:        LD   A, 1
+                LD   (BattleAtkDir), A
+                LD   C, 8                           ; frame4*2
+.side:         LD   A, (BattleActiveUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                INC  HL
+                LD   A, (HL)
+                ADD  A, C                           ; + side/reflection
+                LD   (BattleArrowDir), A
+                RET
+
+; Compare A*ay >= C*ax, where ax/ay are BattleArrowStepX/Y. OUT A=1/0.
+Battle_ArrowCmpMul:
+                LD   (BattleArrowThreshold), A
+                LD   A, C
+                LD   (BattleArrowThreshold + 1), A
+                LD   HL, (BattleArrowStepY)
+                LD   A, (BattleArrowThreshold)
+                CALL Battle_Mul16x8
+                LD   HL, BattleMulBuf
+                LD   DE, BattleMulBuf2
+                LD   BC, 3
+                LDIR
+                LD   HL, (BattleArrowStepX)
+                LD   A, (BattleArrowThreshold + 1)
+                CALL Battle_Mul16x8
+                LD   HL, BattleMulBuf2
+                LD   DE, BattleMulBuf
+                CALL Battle_Cmp24LT                 ; left<right?
+                XOR  1                              ; left>=right
+                RET
+
 Battle_StartAttack:
+                CALL Battle_AttackAllowed           ; latch melee/shoot flags for this immutable command
+                CALL Battle_SelectAttackAnim
+                CALL Battle_SetAttackFacing
                 LD   A, (BattleActiveUnit)
                 LD   (BattleAtkUnit), A
+                CALL Battle_ClearUnitIdle
                 XOR  A
                 LD   (BattleAtkProg), A
                 LD   (BattleAtkHit), A
@@ -3391,9 +4735,18 @@ Battle_StartAttack:
                 CALL Battle_UnitAddr
                 LD   A, (HL)                        ; тип
                 ADD  A, A
-                ADD  A, A                           ; тип*4 (мили пик,всего, выстрел пик,всего)
+                ADD  A, A                           ; тип*4
+                LD   E, A
+                ADD  A, A                           ; тип*8
+                ADD  A, E                           ; тип*12 (3 directions × 4 timings)
                 LD   L, A
                 LD   H, 0
+                LD   A, (BattleAtkDir)
+                ADD  A, A
+                ADD  A, A                           ; dir*4
+                LD   E, A
+                LD   D, 0
+                ADD  HL, DE
                 LD   DE, BattleAtkTimTab
                 ADD  HL, DE
                 LD   A, (BattleWasMelee)
@@ -3411,16 +4764,9 @@ Battle_StartAttack:
                 LD   A, (BattleWasMelee)
                 OR   A
                 RET  NZ                              ; мили — готово
-                LD   A, 1                            ; ВЫСТРЕЛ: SHOOT-кадры + план запуска стрелы
+                LD   A, 1                            ; ВЫСТРЕЛ: SHOOT-main, затем projectile, затем SHOOT_END
                 LD   (BattleAtkShoot), A
                 LD   (BattleArrowPend), A
-                LD   A, (BattleArrowSteps)           ; запуск = пик − полёт
-                LD   C, A
-                LD   A, (BattleAtkPeak)
-                SUB  C
-                JR   NC, .lok
-                XOR  A
-.lok:           LD   (BattleArrowLaunch), A
                 LD   A, (BattleAtkUnit)             ; --_shotsLeft (battle_troop.cpp:951)
                 LD   HL, BattleUnitShots
                 CALL Battle_IdxByte
@@ -3430,146 +4776,390 @@ Battle_StartAttack:
                 DEC  (HL)
                 RET
 
-; Запуск полёта стрелы (из Battle_AtkTick в тик BattleArrowLaunch): старт/конец = якоря клеток
-; на высоте груди (BATTLE_ARROW_YOFS); шаг = (end−start)>>5 (32 тика полёта).
-Battle_StartArrow:
-                LD   A, (BattleAtkUnit)             ; атакующий → Cur + направление
-                CALL Battle_UnitAddr
-                INC  HL
-                LD   A, (HL)                        ; клетка
-                INC  HL
-                LD   C, (HL)                        ; сторона → направление (0=вправо/1=влево)
-                PUSH AF
-                LD   A, C
-                LD   (BattleArrowDir), A
-                POP  AF
-                CALL Battle_CellAnchorAddr          ; HL = &anchor[atk]
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)
-                LD   (BattleArrowCurX), DE
-                INC  HL
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)
-                EX   DE, HL
-                LD   DE, BATTLE_ARROW_YOFS          ; на высоте груди (якорь = ноги)
-                ADD  HL, DE
-                LD   (BattleArrowCurY), HL
-                LD   A, (BattleTargetUnit)          ; цель → End
+Battle_SetAttackFacing:
+                LD   A, (BattleActiveUnit)
                 CALL Battle_UnitAddr
                 INC  HL
                 LD   A, (HL)
                 CALL Battle_CellAnchorAddr
-                LD   E, (HL)
+                LD   HL, (BattleAnchBuf)
+                LD   (BattleTmpAnchX), HL
+                LD   A, (BattleTargetUnit)
+                CALL Battle_UnitAddr
                 INC  HL
-                LD   D, (HL)
-                LD   (BattleArrowEndX), DE
-                INC  HL
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)
-                EX   DE, HL
-                LD   DE, BATTLE_ARROW_YOFS
-                ADD  HL, DE
-                LD   (BattleArrowEndY), HL
-                LD   HL, (BattleArrowEndX)          ; stepX = (End−Cur)/steps (steps per speed)
-                LD   DE, (BattleArrowCurX)
+                LD   A, (HL)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   DE, (BattleTmpAnchX)
                 OR   A
                 SBC  HL, DE
-                LD   A, (BattleArrowSteps)
-                LD   C, A
-                CALL Battle_SDiv16by8
-                LD   (BattleArrowStepX), HL
-                LD   HL, (BattleArrowEndY)          ; stepY = (End−Cur)/steps
-                LD   DE, (BattleArrowCurY)
-                OR   A
-                SBC  HL, DE
-                LD   A, (BattleArrowSteps)
-                LD   C, A
-                CALL Battle_SDiv16by8
-                LD   (BattleArrowStepY), HL
-                XOR  A
-                LD   (BattleArrowProg), A
+                LD   A, 0
+                JR   NC, .aface
                 INC  A
-                LD   (BattleArrowActive), A
+.aface:        LD   (BattleActionFacing), A
                 RET
 
-; Тик анимации атаки (каждый кадр): запуск стрелы в спланированный тик; в пике-КОНТАКТЕ —
-; применить урон; по завершении (мейн+END) — ответка + след.ход.
-Battle_AtkTick:
-                LD   A, (BattleArrowPend)           ; запуск стрелы в тик BattleArrowLaunch
+; Start missile after SHOOT-main. Path geometry follows OpenHMM2: corrected
+; TOP/FRONT/BOTTOM start, target GetCenterPoint, half-sprite end shift and
+; getLinePoints rounded interval count. Cur/End already include render offset.
+Battle_StartArrow:
+                LD   A, (BattleAtkUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   A, (HL)
+                LD   (BattleTmpCell), A
+                INC  HL
+                LD   A, (HL)
+                LD   (BattleTmpSide), A
+                LD   A, (BattleTmpCell)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   (BattleArrowCurX), HL
+                LD   HL, (BattleAnchBuf + 2)
+                LD   (BattleArrowCurY), HL
+                LD   A, (BattleAtkDir)              ; corrected path-start offset
+                ADD  A, A
+                ADD  A, A
+                LD   E, A
+                LD   D, 0
+                LD   HL, BattleArcherMissileOfsTab
+                ADD  HL, DE
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
+                LD   A, (BattleTmpSide)
                 OR   A
-                JR   Z, .nopend
-                LD   A, (BattleArrowLaunch)
-                LD   C, A
-                LD   A, (BattleAtkProg)
-                CP   C
-                JR   C, .nopend
-                XOR  A
-                LD   (BattleArrowPend), A
-                CALL Battle_StartArrow
-.nopend:        LD   A, (BattleArrowActive)         ; стрела в полёте → двигать (долетает к пику)
+                JR   Z, .xofs
+                EX   DE, HL
+                CALL Battle_Neg16
+                EX   DE, HL
+.xofs:         LD   HL, (BattleArrowCurX)
+                ADD  HL, DE
+                LD   (BattleArrowCurX), HL
+                LD   A, (BattleAtkDir)
+                ADD  A, A
+                ADD  A, A
+                ADD  A, 2
+                LD   E, A
+                LD   D, 0
+                LD   HL, BattleArcherMissileOfsTab
+                ADD  HL, DE
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
+                LD   HL, (BattleArrowCurY)
+                ADD  HL, DE
+                LD   (BattleArrowCurY), HL
+                LD   A, (BattleTargetUnit)
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                LD   (BattleTmpType), A
+                INC  HL
+                LD   A, (HL)
+                CALL Battle_CellAnchorAddr
+                LD   HL, (BattleAnchBuf)
+                LD   (BattleArrowEndX), HL
+                LD   A, (BattleTmpType)
+                ADD  A, A
+                LD   E, A
+                LD   D, 0
+                LD   HL, BattleTargetCenterYTab
+                ADD  HL, DE
+                LD   E, (HL)
+                INC  HL
+                LD   D, (HL)
+                LD   HL, (BattleAnchBuf + 2)
+                ADD  HL, DE
+                LD   (BattleArrowEndY), HL
+                LD   A, (BattleArrowDir)            ; exact original half-width/height end shift
+                LD   DE, GDBattleArrowHalfTab
+                CALL Battle_GDRec4
+                LD   DE, (BattleAnchBuf)
+                LD   (BattleArrowStepX), DE         ; halfW transient
+                LD   DE, (BattleAnchBuf + 2)
+                LD   (BattleArrowStepY), DE         ; halfH transient
+                LD   HL, (BattleArrowCurX)
+                LD   DE, (BattleArrowEndX)
                 OR   A
-                JR   Z, .noarrow
+                SBC  HL, DE
+                JR   C, .endright                   ; start<end: shift back toward shooter
+                LD   HL, (BattleArrowEndX)
+                LD   DE, (BattleArrowStepX)
+                ADD  HL, DE
+                JR   .endx
+.endright:      LD   HL, (BattleArrowEndX)
+                LD   DE, (BattleArrowStepX)
+                OR   A
+                SBC  HL, DE
+.endx:          LD   (BattleArrowEndX), HL
+                LD   HL, (BattleArrowCurY)
+                LD   DE, (BattleArrowEndY)
+                OR   A
+                SBC  HL, DE
+                JR   C, .enddown                    ; start<=end: shift upward
+                JR   Z, .enddown
+                LD   HL, (BattleArrowEndY)
+                LD   DE, (BattleArrowStepY)
+                ADD  HL, DE
+                JR   .endy
+.enddown:       LD   HL, (BattleArrowEndY)
+                LD   DE, (BattleArrowStepY)
+                OR   A
+                SBC  HL, DE
+.endy:          LD   (BattleArrowEndY), HL
+                LD   A, (BattleArrowDir)            ; add constant ICN render offset to whole line
+                LD   DE, GDBattleArrowRenderOfsTab
+                CALL Battle_GDRec4
+                LD   DE, (BattleAnchBuf)
+                LD   (BattleArrowStepX), DE
+                LD   DE, (BattleAnchBuf + 2)
+                LD   (BattleArrowStepY), DE
                 LD   HL, (BattleArrowCurX)
                 LD   DE, (BattleArrowStepX)
                 ADD  HL, DE
                 LD   (BattleArrowCurX), HL
+                LD   HL, (BattleArrowEndX)
+                ADD  HL, DE
+                LD   (BattleArrowEndX), HL
                 LD   HL, (BattleArrowCurY)
                 LD   DE, (BattleArrowStepY)
                 ADD  HL, DE
                 LD   (BattleArrowCurY), HL
+                LD   HL, (BattleArrowEndY)
+                ADD  HL, DE
+                LD   (BattleArrowEndY), HL
+                CALL Battle_ArrowCalcSteps
+                CALL Battle_LineInitDDA             ; quotient + exact remainder distribution
+                XOR  A
+                LD   (BattleArrowTick), A
+                LD   (BattleArrowProg), A
+                INC  A
+                LD   (BattleArrowActive), A
+                JP   Battle_ArrowAdvance            ; Archer skips the first/start point
+
+; Rounded getLinePoints interval count in physical screen pixels. Uses exact
+; squared-distance thresholds, avoiding a runtime square root.
+Battle_ArrowCalcSteps:
+                LD   A, (BattleArrowDir)
+                LD   DE, GDBattleArrowSrcTab
+                CALL Battle_Entry5Addr
+                INC  HL
+                INC  HL
+                INC  HL
+                CALL GData_ReadByte                 ; rendered width ~= logical width*1.6
+                CP   40                             ; max(width,25) * 1.6
+                JR   NC, .stepready
+                LD   A, 40
+.stepready:     LD   (BattleArrowStepLen), A
+Battle_LineCalcSteps:                               ; Cur/End + caller-provided StepLen
+                LD   HL, (BattleArrowEndX)
+                LD   DE, (BattleArrowCurX)
+                OR   A
+                SBC  HL, DE
+                CALL Battle_Abs16
+                SRL  H
+                RR   L
+                SRL  H
+                RR   L
+                SRL  H
+                RR   L
+                SRL  H
+                RR   L                             ; vertex -> physical px
+                LD   D, H
+                LD   E, L
+                CALL Battle_Mul16x16_24
+                LD   HL, BattleMulBuf
+                LD   DE, BattleArrowDistSq
+                LD   BC, 3
+                LDIR
+                LD   HL, (BattleArrowEndY)
+                LD   DE, (BattleArrowCurY)
+                OR   A
+                SBC  HL, DE
+                CALL Battle_Abs16
+                SRL  H
+                RR   L
+                SRL  H
+                RR   L
+                SRL  H
+                RR   L
+                SRL  H
+                RR   L
+                LD   D, H
+                LD   E, L
+                CALL Battle_Mul16x16_24
+                LD   A, (BattleMulBuf)
+                LD   HL, BattleArrowDistSq
+                ADD  A, (HL)
+                LD   (HL), A
+                INC  HL
+                LD   A, (BattleMulBuf + 1)
+                ADC  A, (HL)
+                LD   (HL), A
+                INC  HL
+                LD   A, (BattleMulBuf + 2)
+                ADC  A, (HL)
+                LD   (HL), A
+                LD   A, (BattleArrowStepLen)
+                LD   L, A
+                LD   H, 0
+                ADD  HL, HL                         ; 2*step
+                LD   A, (BattleArrowStepLen)
+                SRL  A                              ; floor(step/2)
+                LD   E, A
+                LD   D, 0
+                OR   A
+                SBC  HL, DE                         ; first 1->2 boundary
+                LD   (BattleArrowThreshold), HL
+                LD   A, 1
+                LD   (BattleArrowSteps), A
+.intloop:      LD   HL, (BattleArrowThreshold)
+                LD   D, H
+                LD   E, L
+                CALL Battle_Mul16x16_24
+                LD   HL, BattleArrowDistSq
+                LD   DE, BattleMulBuf
+                CALL Battle_Cmp24LT                 ; distSq < thresholdSq => current n
+                OR   A
+                RET  NZ
+                LD   A, (BattleArrowSteps)
+                INC  A
+                LD   (BattleArrowSteps), A
+                CP   31
+                RET  NC
+                LD   HL, (BattleArrowThreshold)
+                LD   A, (BattleArrowStepLen)
+                LD   E, A
+                LD   D, 0
+                ADD  HL, DE
+                LD   (BattleArrowThreshold), HL
+                JR   .intloop
+
+; Move to the next DDA point.  Intermediate remainders are distributed instead
+; of adding one truncated quotient; the endpoint is still assigned explicitly.
+Battle_ArrowAdvance:
                 LD   A, (BattleArrowProg)
                 INC  A
                 LD   (BattleArrowProg), A
                 LD   HL, BattleArrowSteps
                 CP   (HL)
-                JR   C, .noarrow
-                XOR  A
-                LD   (BattleArrowActive), A         ; долетела (в момент урона)
-.noarrow:       LD   A, (BattleAtkProg)
+                JR   C, .add
+                LD   HL, (BattleArrowEndX)
+                LD   (BattleArrowCurX), HL
+                LD   HL, (BattleArrowEndY)
+                LD   (BattleArrowCurY), HL
+                RET
+.add:           JP   Battle_LineAdvanceDDA
+
+; Keep each visible missile point for BATTLE_MISSILE_DELAY before advancing.
+Battle_ArrowTickStep:
+                LD   A, (BattleArrowTick)
                 INC  A
-                LD   (BattleAtkProg), A
-                LD   HL, BattleAtkPeak              ; ПИК-контакт → урон (один раз)
+                LD   (BattleArrowTick), A
+                LD   HL, BattleMissileTick
                 CP   (HL)
-                JR   C, .atknotpeak
-                LD   A, (BattleAtkHit)
+                RET  C
+                XOR  A
+                LD   (BattleArrowTick), A
+                LD   A, (BattleArrowProg)
+                LD   HL, BattleArrowSteps
+                CP   (HL)
+                JR   C, .next
+                LD   (BattleArrowActive), A         ; A==steps, need explicit zero
+                XOR  A
+                LD   (BattleArrowActive), A
+                RET
+.next:          JP   Battle_ArrowAdvance
+
+; Attack pipeline: melee damage at main->END; ranged main->projectile->damage.
+; END and WINCE/DEATH then run in parallel. Active=2 is the common completion
+; barrier; retaliation/end-turn can only start after both sides are finished.
+Battle_AtkTick:
+                LD   A, (BattleAtkActive)
+                CP   2
+                JP   Z, Battle_AttackBarrier
+                LD   A, (BattleAtkShoot)
                 OR   A
-                JR   NZ, .atknotpeak
+                JR   Z, .advance                     ; melee
+                LD   A, (BattleArrowActive)
+                OR   A
+                JR   Z, .rangedidle
+                CALL Battle_ArrowTickStep
+                LD   A, (BattleArrowActive)
+                OR   A
+                RET  NZ                              ; endpoint remains visible for its full delay
                 LD   A, 1
                 LD   (BattleAtkHit), A
-                CALL Battle_Attack                  ; урон цели (active→target, флаги уже выставлены)
-.atknotpeak:    LD   A, (BattleAtkProg)
+                CALL Battle_Attack                  ; projectile has now reached the target
+                LD   A, (BattleAtkPeak)
+                LD   (BattleAtkProg), A
+                RET
+.rangedidle:    LD   A, (BattleAtkHit)
+                OR   A
+                JR   NZ, .advance                    ; projectile done -> SHOOT_END
+                LD   A, (BattleAtkProg)              ; finish SHOOT main first
+                INC  A
+                LD   HL, BattleAtkPeak
+                CP   (HL)
+                JR   C, .store
+                XOR  A
+                LD   (BattleArrowPend), A
+                LD   A, (BattleAtkPeak)              ; hold the final main frame during projectile
+                DEC  A
+                LD   (BattleAtkProg), A
+                JP   Battle_StartArrow
+.store:         LD   (BattleAtkProg), A
+                RET
+.advance:       LD   A, (BattleAtkProg)
                 LD   HL, BattleAtkTotal
                 CP   (HL)
-                RET  C                              ; ещё играет
-                XOR  A                              ; ЗАВЕРШЕНА
-                LD   (BattleAtkActive), A
-                CALL Battle_Retaliate               ; ответка цели (мили, жива, не отвечала)
-                LD   A, (BattleDeathPend)            ; кто-то умер? → анимация смерти (потом ход)
+                JR   NC, .barrier
+                INC  A
+                LD   (BattleAtkProg), A
+                LD   HL, BattleAtkPeak               ; melee contact = main->END
+                CP   (HL)
+                JR   C, .notpeak
+                LD   A, (BattleAtkHit)
                 OR   A
-                JR   Z, .atkdone
-                XOR  A
-                LD   (BattleDeathPend), A
-                LD   (BattleDeathProg), A
-                LD   A, (BattleDeathUnit)           ; длительность = len(DEATH)×6 по типу умирающего
-                CALL Battle_UnitAddr
-                LD   A, (HL)
-                LD   HL, BattleDeathTicksTab
-                LD   E, A
-                LD   D, 0
-                ADD  HL, DE
-                LD   A, (HL)
-                LD   (BattleDeathTicks), A
+                JR   NZ, .notpeak
                 LD   A, 1
-                LD   (BattleDeathActive), A         ; BattleDeathUnit уже выставлен в Battle_Attack
-                RET
-.atkdone:       JP   Battle_EndTurn
+                LD   (BattleAtkHit), A
+                CALL Battle_Attack
+.notpeak:       LD   A, (BattleAtkProg)
+                LD   HL, BattleAtkTotal
+                CP   (HL)
+                RET  C
+.barrier:       LD   A, 2
+                LD   (BattleAtkActive), A
+                JP   Battle_AttackBarrier
+
+Battle_AttackBarrier:
+                LD   A, (BattleWinceActive)
+                OR   A
+                RET  NZ
+                LD   A, (BattleDeathActive)
+                OR   A
+                RET  NZ
+                CALL Battle_SetEvent                ; commit damage line after END+reaction
+                XOR  A
+                LD   (BattleAtkActive), A            ; clear BEFORE Battle_Retaliate
+                LD   A, (BattleRetalPhase)
+                OR   A
+                JR   NZ, .retaldone
+                CALL Battle_Retaliate
+                LD   A, (BattleAtkActive)
+                OR   A
+                RET  NZ
+                JP   Battle_EndTurn
+.retaldone:     XOR  A
+                LD   (BattleRetalPhase), A
+                CALL Battle_SwapCombatants          ; restore original active exactly once
+                JP   Battle_EndTurn
 
 ; Тик анимации смерти: играть DEATH-кадры; по завершении отряд ОСТАЁТСЯ ЛЕЖАТЬ трупом
 ; (последний DEATH-кадр, трупный проход рендера) до конца боя — как в оригинале.
 Battle_DeathTick:
+Battle_DeathAnimTick:
                 LD   A, (BattleDeathProg)
                 INC  A
                 LD   (BattleDeathProg), A
@@ -3578,7 +5168,7 @@ Battle_DeathTick:
                 RET  C                              ; ещё играет
                 XOR  A
                 LD   (BattleDeathActive), A
-                JP   Battle_EndTurn
+                RET
 
 ; ============================================================================
 ; AI боя = AI::BattlePlanner planUnitTurn (ai_battle.cpp) для безгеройного skirmish.
@@ -3617,7 +5207,10 @@ Battle_AIMaybeAct:
                 CALL Battle_AIControlsActive
                 OR   A
                 RET  Z                              ; человек → 0
-                LD   A, (FrameCounter)              ; гейт: ходить раз в 32 кадра (бой видно)
+                CALL Battle_CheckNoDeathAuto
+                OR   A
+                RET  Z                              ; auto off → тот же side0 ходит человек
+.gate:          LD   A, (FrameCounter)              ; гейт: ходить раз в 32 кадра (бой видно)
                 AND  BATTLE_AI_GATE_MASK
                 JR   Z, .act
                 LD   A, 1                           ; не этот кадр, но ход всё равно за AI
@@ -3631,7 +5224,7 @@ Battle_AITurn:
                 CALL Battle_AIFindTarget            ; BattleTargetUnit = лучшая цель (#FF если нет)
                 LD   A, (BattleTargetUnit)
                 CP   #FF
-                JP   Z, .endturn                    ; целей нет → пропуск хода
+                JR   Z, .endturn                    ; целей нет → пропуск хода
                 CALL Battle_AIActiveIsArcher        ; A=1 стрелок / 0 мили
                 OR   A
                 JR   Z, .melee
@@ -3644,7 +5237,7 @@ Battle_AITurn:
                 JR   Z, .offense
                 CALL Battle_AIMeleeDefense          ; ОБОРОНА: прикрыть стрелков/бить блокирующих/зона
                 OR   A
-                JP   Z, .endturn                    ; 0 → SKIP хода
+                JR   Z, .endturn                    ; 0 → SKIP хода
                 DEC  A
                 JR   Z, .defmove                    ; 1 → MOVE (dest уже стоит)
                 JR   .attackgo                      ; 2 → ATTACK (Target+Dest от MBO)
@@ -3662,14 +5255,11 @@ Battle_AITurn:
                 LD   HL, BattleMoveDestCell
                 CP   (HL)
                 JP   Z, Battle_StartAttack           ; уже на клетке атаки → атака
-                CALL Battle_StartMove                ; иначе двигаться на клетку атаки
-                LD   A, 1
-                LD   (BattlePendAttack), A           ; по приходу — атаковать BattleTargetUnit
-                RET
+                JR   Battle_StartMoveAttack          ; иначе двигаться на клетку атаки
 .approach:      CALL Battle_AIPickApproach           ; §2: цель подхода = max(threat/dist), non-evader
                 LD   A, (BattleTargetUnit)
                 CP   #FF
-                JP   Z, .endturn                     ; врагов нет (не должно) → пропуск
+                JR   Z, .endturn                     ; врагов нет (не должно) → пропуск
                 CALL Battle_AIMoveToward             ; Reach уже посчитан выше → ближайшая достижимая клетка к цели
                 LD   A, (BattleCautious)             ; _cautiousOffensive → стоп на пути с мин. угрозой (:1628)
                 OR   A
@@ -3681,37 +5271,22 @@ Battle_AITurn:
                 LD   HL, BattleMoveDestCell
                 CP   (HL)
                 JR   Z, .endturn
-                CALL Battle_StartMove                ; запустить анимацию движения; ход завершит Battle_MoveTick
-                LD   A, 1
-                LD   (BattlePendAttack), A           ; по приходу — проверить соседство и ударить
-                RET
+                JR   Battle_StartMoveAttack          ; по приходу проверить соседство и ударить
 .endturn:       JP   Battle_EndTurn
-; Завершение хода (общее для AITurn/AtkTick/MoveTick): след.ход + конец + страховка раунд-лимита.
+
+Battle_StartMoveAttack:
+                CALL Battle_StartMove
+                LD   A, 1
+                LD   (BattlePendAttack), A
+                RET
+
+; Завершение хода (общее для AITurn/AtkTick/MoveTick): сначала исход, затем следующий юнит.
 Battle_EndTurn:
-                CALL Battle_NextTurn
                 CALL Battle_CheckEnd
                 LD   A, (BattleResult)               ; бой кончился? → выход
                 OR   A
                 RET  NZ
-                LD   A, (BattleRound)                ; страховка авто: лимит раундов → принудительный итог
-                CP   BATTLE_AI_MAX_ROUND
-                RET  C
-                ; падение сквозь: round>=cap → решить по числу живых стеков
-; Принудительный итог (анти-зависание авто): больше живых стеков у side0 → Victory, иначе Defeat.
-Battle_AIForceEnd:
-                XOR  A
-                CALL Battle_SideAlive               ; живых стеков side0
-                LD   B, A
-                LD   A, 1
-                CALL Battle_SideAlive               ; живых стеков side1
-                CP   B
-                JR   C, .fe_win                     ; side1 < side0 → победа атакующего
-                LD   A, 2                            ; иначе поражение
-                LD   (BattleResult), A
-                RET
-.fe_win:        LD   A, 1
-                LD   (BattleResult), A
-                RET
+                JP   Battle_NextTurn
 
 ; Применить скорость боя (Game::UpdateGameSpeed): скопировать набор тик-таблиц скорости
 ; BattleSpeedSetting (резидент, 1..10; мусор → дефолт 4) в рабочий блок BattleAnimTicks..
@@ -3750,7 +5325,7 @@ Battle_ApplySpeed:
 ;   getPotentialDamage = enemy.count × enemy.avgDmg × mod(enemy.attack − active.defense)
 ;   distanceModifier: стрелок → 1.0 (бьёт отовсюду); иначе dist=GetDistance(enemy,active),
 ;     range=speed+1; dist≤range → 1.0; иначе 1.5·dist/speed → threat×2·speed÷(3·dist).
-; (У Knight нет летунов; летающих учтём при добавлении рас с флагом полёта.)
+; Sprite текущего ростера — flying, поэтому её distanceModifier всегда 1.0.
 ; IN: C=enemyIdx. OUT: HL=threat (16-бит, cap FFFF). Портит всё. ВСЕ slot3-чтения — ДО MonsterStats_Read.
 Battle_EvalThreat:
                 ; ---- Фаза A: все чтения slot3-state ДО пейджинга MonsterStats_Read ----
@@ -3783,6 +5358,20 @@ Battle_EvalThreat:
                 LD   A, (HL)
                 LD   (BattleThrEShots), A
                 POP  BC
+                LD   A, C                            ; TR_MOVED (=уже ходил) применяется ПОСЛЕ distance
+                LD   HL, BattleActed
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                LD   (BattleThrEMoved), A
+                XOR  A
+                LD   (BattleMeleePen), A
+                LD   A, (BattleThrEShots)            ; blocked archer считает melee bounds
+                OR   A
+                JR   Z, .etstats
+                LD   A, C
+                CALL Battle_UnitHandFighting
+                LD   (BattleMeleePen), A
+.etstats:
                 ; ---- Фаза B: статы (#91) ----
                 LD   A, (BattleThrAId)               ; защита активного
                 LD   B, A
@@ -3800,22 +5389,21 @@ Battle_EvalThreat:
                 SUB  (HL)
                 LD   (BattleThrR), A                 ; сохранить r (ApplyDmgMod портит A)
                 LD   A, (MonsterStatBuf + 2)         ; dmgMin
-                CALL .etcntmul                       ; HL = count × dmgMin (cap FFFF)
-                LD   A, (BattleThrR)
-                CALL Battle_ApplyDmgMod              ; HL = mod(count·dmgMin) = potMin
+                CALL Battle_CalcDamageBound          ; отдельный min с clamp >=1
                 PUSH HL
                 LD   A, (MonsterStatBuf + 3)         ; dmgMax
-                CALL .etcntmul                       ; HL = count × dmgMax (cap FFFF)
-                LD   A, (BattleThrR)
-                CALL Battle_ApplyDmgMod              ; HL = potMax
+                CALL Battle_CalcDamageBound          ; отдельный max с clamp >=1
                 POP  DE                              ; DE = potMin
                 ADD  HL, DE                          ; HL = potMin+potMax (CF = бит16)
                 RR   H                               ; (17-бит) >> 1
                 RR   L                               ; HL = potDmg
                 ; ---- distanceModifier ----
+                LD   A, (BattleThrEId)
+                CP   21                              ; Sprite FLYING → distanceModifier 1
+                JR   Z, .etdone
                 LD   A, (BattleThrEShots)            ; ОСТАТОК шотов врага (Phase A): >0 → стрелок →
                 OR   A                               ;   distMod=1.0 → threat=potDmg
-                RET  NZ
+                JR   NZ, .etdone
                 PUSH HL                              ; сохранить potDmg (GetDistance портит HL)
                 LD   A, (BattleThrECell)
                 LD   D, A                            ; D=enemy.cell
@@ -3830,7 +5418,7 @@ Battle_EvalThreat:
                 CP   C                               ; range − dist: CF ⇒ dist>range (далеко)
                 JR   C, .etfar
                 POP  HL                              ; dist≤range → 1.0 → threat=potDmg
-                RET
+                JR   .etdone
 .etfar:         POP  HL                              ; HL = potDmg
                 LD   D, H
                 LD   E, L                            ; DE = potDmg
@@ -3850,23 +5438,22 @@ Battle_EvalThreat:
                 ADD  A, C
                 LD   C, A
                 CALL Battle_Div16by8                 ; HL = product ÷ (3·dist)
-                RET
+                JR   .etdone
 .etfz:          LD   HL, 0                           ; speed 0 (не бывает) → 0
-                RET
-; внутр.: A=множитель → HL = count(BattleThrCnt) × A (повт.сложение, cap FFFF). Портит A,B,DE,HL.
-.etcntmul:      LD   B, A
-                LD   DE, (BattleThrCnt)
-                LD   HL, 0
-                LD   A, B
+.etdone:        LD   A, (BattleThrEMoved)             ; OpenHMM2: TR_MOVED threat /= 1.25
                 OR   A
                 RET  Z
-.etcm1:         ADD  HL, DE
-                JR   C, .etcmcap
-                DJNZ .etcm1
+                LD   D, H
+                LD   E, L                            ; DE=threat
+                LD   C, 5
+                CALL Battle_Div16by8                 ; HL=floor(threat/5), A=remainder
+                EX   DE, HL                          ; HL=threat, DE=floor(threat/5)
+                OR   A
+                JR   Z, .etmround
+                INC  DE                              ; ceil(threat/5)
+.etmround:      OR   A
+                SBC  HL, DE                          ; floor(4*threat/5)
                 RET
-.etcmcap:       LD   HL, #FFFF
-                RET
-
 ; Лучшая цель AI = живой ВРАГ с макс. угрозой evaluateThreatForUnit (Battle_EvalThreat).
 ; Эталон: берётся максимум по врагам. OUT: BattleTargetUnit (#FF если врагов нет).
 Battle_AIFindTarget:
@@ -3907,6 +5494,9 @@ Battle_AIFindTarget:
                 PUSH BC                              ; сохранить C (EvalThreat портит всё)
                 CALL Battle_EvalThreat               ; HL = threat (потенц.урон ÷ дист-модификатор)
                 POP  BC                              ; C = индекс врага
+                LD   A, (BattleAIBestTgt)             ; первый живой враг берётся даже при threat=0
+                CP   #FF                              ; (OpenHMM2 начинает максимум с lowest())
+                JR   Z, .fttake
                 PUSH HL                              ; threat
                 LD   DE, (BattleAIBestScore)
                 OR   A
@@ -3914,6 +5504,7 @@ Battle_AIFindTarget:
                 POP  HL                              ; threat
                 JR   C, .ftnext                      ; threat < best → пропуск
                 JR   Z, .ftnext                      ; равно → оставить первого
+.fttake:
                 LD   (BattleAIBestScore), HL         ; новый максимум
                 LD   A, C
                 LD   (BattleAIBestTgt), A
@@ -3928,26 +5519,21 @@ Battle_AIFindTarget:
 ; ★Battle_AIPickApproach — meleeUnitOffense шаг 2 (нет цели в досягаемости этот ход): выбрать
 ; ВРАГА для подхода с макс. приоритетом = evaluateThreatForUnit / distance. Два прохода как в
 ; оригинале: (1) только враги, что НЕ увернутся — стрелок / speed==0 / медленнее активного;
-; (2) если таких нет — все достижимые. dist = гекс-6 (аппрокс. длины пути к соседней клетке).
-; Ставит BattleTargetUnit (#FF если врагов нет). Портит всё. (Летунов у Knight нет —
-; flying-ветку добавить с расами полёта.) Cross-mult даёт точный порядок threat/dist без float.
+; (2) если таких нет — все достижимые в принципе. dist = точная длина flood-path с препятствиями
+; до ближайшей свободной клетки рядом с целью (findNearestCellNextToUnit). Перед перебором
+; текущий BattleReach продолжается за speed до полного поля. Cross-mult даёт точный порядок
+; threat/dist без float; равенство, как в OpenHMM2, берёт более позднего врага.
 Battle_AIPickApproach:
-                LD   A, (BattleActiveUnit)           ; сторона/клетка/speed активного
+                LD   A, (BattleActiveUnit)           ; сторона активного
                 CALL Battle_UnitAddr
-                PUSH HL
                 INC  HL
-                LD   A, (HL)
-                LD   (BattleApprActCell), A           ; active.cell
                 INC  HL
                 LD   A, (HL)
                 LD   (BattleAISide), A                ; active.side
-                POP  HL
-                LD   A, (HL)                          ; active.type → id
-                CALL Battle_TypeToMonId  ; type→id
-                LD   B, A
-                CALL MonsterStats_Read
-                LD   A, (MonsterStatBuf + 6)
+                LD   A, (BattleActiveUnit)
+                CALL Battle_UnitSpeed
                 LD   (BattleApprActSpd), A            ; active.speed
+                CALL Battle_ComputeReachEx.crextend   ; BattleReach = path costs по всему связному полю
                 LD   A, 1
                 LD   (BattleApprPass), A              ; проход 1 = non-evaders
 .appass:        LD   A, #FF
@@ -3975,22 +5561,23 @@ Battle_AIPickApproach:
                 LD   A, D
                 OR   E
                 JP   Z, .apnext                       ; мёртв
+                LD   A, (HL)
+                LD   (BattleTmpType), A               ; flying enemy is an evader in pass 1
                 CALL Battle_EvalThreat                ; HL=threat (+ThrECell/EShots/ESpd); C=enemyIdx (вход, из .aploop)
                 LD   (BattleApprCurThr), HL
-                LD   A, (BattleApprActCell)           ; dist = GetDistance(active, enemy)
-                LD   D, A
-                LD   A, (BattleThrECell)
-                LD   E, A
-                CALL Battle_GetDistance                ; A = hexDist (центр-в-центр)
+                LD   A, (BattleThrECell)               ; min path cost до свободного соседа enemy
+                CALL Battle_MinReachAdj
+                CP   #FF
+                JR   Z, .apnext                       ; враг недостижим в принципе
                 OR   A
-                JR   Z, .apnext                       ; совпадение клеток → пропуск
-                DEC  A                                 ; dist до соседней с врагом клетки = hexDist−1
-                JR   NZ, .apd1                         ;   (findNearestCellNextToUnit — путь к клетке рядом)
-                INC  A                                 ; клемп ≥1 (враг вплотную)
-.apd1:          LD   (BattleApprCurDist), A
+                JR   Z, .apnext                       ; §1 обязан был выбрать соседнюю атаку; делить на 0 нельзя
+                LD   (BattleApprCurDist), A
                 LD   A, (BattleApprPass)               ; проход 1 → non-evader тест
                 CP   1
                 JR   NZ, .apeval
+                LD   A, (BattleTmpType)
+                CP   2
+                JR   Z, .apnext                       ; Sprite flying → evader
                 LD   A, (BattleThrEShots)
                 OR   A
                 JR   NZ, .apeval                      ; стрелок → non-evader
@@ -4027,7 +5614,7 @@ Battle_AIPickApproach:
                 DEC  HL
                 CP   (HL)
                 JR   C, .apnext
-                JR   Z, .apnext                       ; равно → оставить первого
+                JR   Z, .aptake                       ; OpenHMM2: exact tie обновляет более позднего врага
 .aptake:        LD   A, (BattleApprIdx)                ; новый лучший (индекс из scratch)
                 LD   (BattleApprBestTgt), A
                 LD   HL, (BattleApprCurThr)
@@ -4054,12 +5641,6 @@ Battle_AIPickApproach:
                 RET
 
 ; --- Мелкие хелперы кэшей (индексация, БЕЗ пейджинга) ---
-; A=idx, HL=base → HL=base+idx. Портит A,F.
-Battle_IdxByte: ADD  A, L
-                LD   L, A
-                RET  NC
-                INC  H
-                RET
 ; A=idx → DE = BattleThreatCache[idx] (16-бит). Портит A,F,HL.
 Battle_ThreatCacheGet:
                 ADD  A, A                            ; idx*2
@@ -4071,8 +5652,13 @@ Battle_ThreatCacheGet:
                 INC  HL
                 LD   D, (HL)
                 RET
-; A=Ecell → A=1 если (BattlePVCurCell) среди BattleAdjTab[Ecell*6], иначе 0. Портит A,BC,DE,HL.
-Battle_CellAdjToCur:
+
+; A=cell -> HL=&BattleAdjBuf (6 neighbours copied from #91). Preserves A,BC.
+; Keeping the 594-byte immutable table out of the 16K overlay leaves room for
+; the actual movement/projectile state machines.
+Battle_AdjAddr:
+                PUSH AF
+                PUSH BC
                 LD   L, A
                 LD   H, 0
                 LD   D, H
@@ -4081,8 +5667,25 @@ Battle_CellAdjToCur:
                 ADD  HL, HL                          ; 4c
                 ADD  HL, DE                          ; 5c
                 ADD  HL, DE                          ; 6c
-                LD   DE, BattleAdjTab
-                ADD  HL, DE                          ; &adj[Ecell*6]
+                LD   DE, GDBattleAdjTab
+                ADD  HL, DE
+                LD   DE, BattleAdjBuf
+                LD   C, 6
+.adjcopy:       CALL GData_ReadByte
+                LD   (DE), A
+                INC  HL
+                INC  DE
+                DEC  C
+                JR   NZ, .adjcopy
+                POP  BC
+                POP  AF
+                LD   HL, BattleAdjBuf
+                RET
+BattleAdjBuf:   DEFS 6
+
+; A=Ecell → A=1 если (BattlePVCurCell) среди BattleAdjTab[Ecell*6], иначе 0. Портит A,BC,DE,HL.
+Battle_CellAdjToCur:
+                CALL Battle_AdjAddr                  ; &adj[Ecell*6]
                 LD   A, (BattlePVCurCell)
                 LD   B, 6
 .caloop:        CP   (HL)
@@ -4314,10 +5917,11 @@ Battle_AIPosValue:
                 LD   HL, #FFFF
                 RET
 
-; ★Battle_AIMeleeBestOutcome — meleeUnitOffense §1 (getMeleeBestOutcome): лучшая цель, атакуемая В
-; ЭТОТ ХОД (клетка рядом с врагом, достижимая). Критерий IsOutcomeImproved: positionValue → threat
-; (canAttackImmediately одинаково=1 у всех кандидатов). Предпосылка: ComputeReachable + BuildThreatCache.
-; OUT: BattleTargetUnit + BattleMoveDestCell; A=1 если найдена, A=0 иначе. Портит всё.
+; ★Battle_AIMeleeBestOutcome — OpenHMM2 BestAttackOutcome/getMeleeBestOutcome. Обычно Reach
+; speed-limited и все кандидаты immediate. BattleMBOFull=1 включает full Reach/future-клетки;
+; mode2 оставляет только exact DefBestCover для Sprite cover-attack. В обоих режимах
+; canAttackImmediately первичнее positionValue/threat. OUT Target+Dest;
+; A=0 нет, 1=future position, 2=canAttackImmediately. Фильтры/Full одноразовые. Портит всё.
 Battle_AIMeleeBestOutcome:
                 XOR  A
                 LD   (BattleMBOFound), A
@@ -4343,16 +5947,7 @@ Battle_AIMeleeBestOutcome:
                 LD   HL, BattleCellCache
                 CALL Battle_IdxByte
                 LD   A, (HL)
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
+                CALL Battle_AdjAddr
                 LD   B, 6                             ; 6 соседних клеток врага
 .mboKloop:      LD   A, (HL)
                 CP   #FF
@@ -4360,13 +5955,36 @@ Battle_AIMeleeBestOutcome:
                 LD   (BattleMBOCurCell), A            ; клетка-кандидат
                 PUSH HL
                 PUSH BC
-                LD   C, A                             ; достижима в этот ход? BattleReach[C]!=0
+                LD   A, (BattleMBOFull)               ; mode2: проверять только выбранную cover-клетку
+                CP   2
+                JR   NZ, .mbocellok
+                LD   A, (BattleDefBestCover)
+                LD   HL, BattleMBOCurCell
+                CP   (HL)
+                JP   NZ, .mboKpop
+.mbocellok:     LD   A, (BattleMBOCurCell)            ; mode-check выше меняет A
+                LD   C, A
                 LD   B, 0
                 LD   HL, BattleReach
                 ADD  HL, BC
                 LD   A, (HL)
                 OR   A
-                JR   Z, .mboKpop                      ; недостижима
+                JP   Z, .mboKpop                      ; недостижима
+                LD   A, 2                             ; обычный current-turn MBO: immediate
+                LD   (BattleMBOCurImm), A
+                LD   A, (BattleMBOFull)
+                OR   A
+                JR   Z, .mboreachok
+                LD   A, (HL)                          ; full Reach cost: >speed означает future
+                CP   #FF                              ; origin всегда immediate
+                JR   Z, .mboreachok
+                LD   HL, BattleDefActSpd
+                CP   (HL)
+                JR   C, .mboreachok
+                JR   Z, .mboreachok
+                LD   A, 1
+                LD   (BattleMBOCurImm), A
+.mboreachok:
                 LD   A, (BattleMBOZoneOnly)           ; фильтр зоны (Defense §2): клетка в СВОЕЙ половине?
                 OR   A
                 JR   Z, .mbozok
@@ -4378,10 +5996,10 @@ Battle_AIMeleeBestOutcome:
                 LD   A, B
                 JR   NZ, .mboz1
                 CP   5                                ; side0: x≤4
-                JR   NC, .mboKpop
+                JP   NC, .mboKpop
                 JR   .mbozok
 .mboz1:         CP   6                                ; side1: x≥6
-                JR   C, .mboKpop
+                JP   C, .mboKpop
 .mbozok:
                 LD   A, (BattleMBOCurCell)            ; positionValue(cell)
                 CALL Battle_AIPosValue                ; HL=pv
@@ -4392,6 +6010,10 @@ Battle_AIMeleeBestOutcome:
                 LD   A, (BattleMBOFound)              ; первый? → взять
                 OR   A
                 JR   Z, .mbotake
+                LD   HL, BattleMBOCurImm              ; primary: immediate > future
+                CP   (HL)                             ; best ? current
+                JR   C, .mbotake                      ; best future, current immediate
+                JR   NZ, .mboKpop                     ; best immediate, current future
                 LD   HL, (BattleMBOCurPV)             ; pv > bestPV?
                 LD   DE, (BattleMBOPV)
                 OR   A
@@ -4404,12 +6026,36 @@ Battle_AIMeleeBestOutcome:
                 OR   A
                 SBC  HL, DE
                 JR   C, .mboKpop                      ; thr < best → пропуск
-                JR   Z, .mboKpop                      ; равно → оставить первого
+                JR   Z, .mbotie                       ; полный tie: Open сортирует позиции по dist от attacker
+                JR   .mbotake
+.mbotie:        LD   A, (BattleMBOTgt)                ; nearest tie действует внутри BestAttackOutcome
+                LD   HL, BattleMBOEIdx                ; одного defender; между defenders оставить первого
+                CP   (HL)
+                JR   NZ, .mboKpop
+                LD   A, (BattleActiveUnit)            ; distance(active,current candidate)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   D, (HL)
+                LD   A, (BattleMBOCurCell)
+                LD   E, A
+                CALL Battle_GetDistance
+                PUSH AF                               ; A(curDist) → потом B
+                LD   A, (BattleActiveUnit)            ; distance(active,best candidate)
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   D, (HL)
+                LD   A, (BattleMBOCell)
+                LD   E, A
+                CALL Battle_GetDistance
+                POP  BC                              ; B=curDist
+                CP   B                                ; bestDist <= curDist → прежняя позиция не хуже
+                JR   C, .mboKpop
+                JR   Z, .mboKpop
 .mbotake:       LD   HL, (BattleMBOCurPV)
                 LD   (BattleMBOPV), HL
                 LD   HL, (BattleMBOCurThr)
                 LD   (BattleMBOThr), HL
-                LD   A, 1
+                LD   A, (BattleMBOCurImm)
                 LD   (BattleMBOFound), A
                 LD   A, (BattleMBOEIdx)
                 LD   (BattleMBOTgt), A
@@ -4430,6 +6076,7 @@ Battle_AIMeleeBestOutcome:
                 LD   (BattleMBOEnMask), A
                 XOR  A
                 LD   (BattleMBOZoneOnly), A
+                LD   (BattleMBOFull), A
                 LD   A, (BattleMBOTgt)
                 LD   (BattleTargetUnit), A
                 LD   A, (BattleMBOCell)
@@ -4437,24 +6084,19 @@ Battle_AIMeleeBestOutcome:
                 LD   A, (BattleMBOFound)
                 RET
 
-; A=cell → A=min дистанции по BattleReach среди 6 соседей (пустых/достижимых): Reach 1..spd=дист,
-; #FF(origin)=0; недостижимо → A=#FF. (findNearestCellNextToUnit по уже посчитанному флуду.) Портит всё.
+; A=cell → A=min дистанции по BattleReach среди 6 соседей (пустых/достижимых), D=сама
+; выбранная клетка. Reach 1..98=дист, #FF(origin)=0; недостижимо → A=D=#FF.
+; Строгое '<' сохраняет первого соседа; BattleAdjTab идёт по возрастанию cell index, как
+; OpenHMM2 GetDistanceIndexes(set). (findNearestCellNextToUnit.) Портит BC,E,HL.
 Battle_MinReachAdj:
-                LD   L, A                             ; &adj[cell*6]
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
+                CALL Battle_AdjAddr                  ; &adj[cell*6]
                 LD   C, #FF                           ; C = min (старт: недостижимо)
+                LD   D, #FF                           ; D = выбранная соседняя клетка
                 LD   B, 6
 .mraloop:       LD   A, (HL)
                 CP   #FF
                 JR   Z, .mranext                      ; нет клетки
+                LD   E, A                             ; сохранить индекс соседа
                 PUSH HL
                 PUSH BC
                 LD   L, A                             ; Reach[c]
@@ -4472,10 +6114,80 @@ Battle_MinReachAdj:
 .mrad:          CP   C                                ; A < min?
                 JR   NC, .mranext
                 LD   C, A
+                LD   D, E
 .mranext:       INC  HL
                 DJNZ .mraloop
                 LD   A, C
                 RET
+
+; Exact OpenHMM2 BattlePathfinder discovery order for current one-cell walkers.
+; IN: BattleReach = полные path costs активного. OUT: BattleReachEn[cell] =
+; BFS discovery rank 1..N (origin=1), 0 для недостижимых/занятых. D=tail, E=rank.
+; Open GetAroundIndexes обходит TL,TR,R,BR,BL,L = колонки AdjTab 0,1,3,5,4,2.
+Battle_BuildReachRanks:
+                LD   HL, BattleReachEn               ; очистить прежний enemy flood/ranks
+                LD   B, 99
+                XOR  A
+.brclr:         LD   (HL), A
+                INC  HL
+                DJNZ .brclr
+                LD   A, (BattleActiveUnit)           ; origin rank = 1
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   A, (HL)
+                LD   HL, BattleReachEn
+                CALL Battle_IdxByte
+                LD   (HL), 1
+                LD   DE, #0101                       ; D=tail rank, E=current rank
+.brrank:        LD   HL, BattleReachEn               ; найти cell текущего rank
+                LD   B, 99
+                LD   C, 0
+.brscan:        LD   A, (HL)
+                CP   E
+                JR   Z, .brfound
+                INC  HL
+                INC  C
+                DJNZ .brscan                         ; rank 1..tail всегда существует
+.brfound:       PUSH DE                              ; AdjAddr портит DE=rank/tail
+                LD   A, C
+                CALL Battle_AdjAddr
+                LD   (BattleDefAdjBase), HL
+                POP  DE
+                LD   C, 0                            ; индекс в BattlePathDirOrder
+.brnb:          LD   A, C
+                LD   HL, BattlePathDirOrder
+                CALL Battle_IdxByte
+                LD   A, (HL)                         ; колонка AdjTab
+                LD   HL, (BattleDefAdjBase)
+                CALL Battle_IdxByte
+                LD   A, (HL)                         ; neighbor cell
+                CP   #FF
+                JR   Z, .brnext
+                LD   B, A                            ; B=neighbor (кэш helpers его сохраняют)
+                LD   HL, BattleReach
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                OR   A
+                JR   Z, .brnext                      ; не в связной свободной области
+                LD   A, B
+                LD   HL, BattleReachEn
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                OR   A
+                JR   NZ, .brnext                     ; уже discovered
+                INC  D
+                LD   (HL), D                         ; enqueue: next discovery rank
+.brnext:        INC  C
+                LD   A, C
+                CP   6
+                JR   C, .brnb
+                INC  E
+                LD   A, D
+                CP   E
+                JR   NC, .brrank
+                RET
+BattlePathDirOrder:
+                DEFB 0,1,3,5,4,2                    ; TL,TR,R,BR,BL,L
 
 ; ★Battle_AIMeleeDefense — meleeUnitDefense (ai_battle.cpp:1708) для 1-клеточных юнитов без замка:
 ; §1 прикрыть своих СТРЕЛКОВ (приоритетная клетка рядом по направлениям стороны) / атаковать
@@ -4483,14 +6195,22 @@ Battle_MinReachAdj:
 ; гейт: есть немедленная цель И dist>speed×2 → стрелка игнорить. §2 иначе: лучшая цель, атакуемая
 ; ИЗ СВОЕЙ половины (MBO ZoneOnly). Предпосылки: ComputeReachable + BuildThreatCache + AIAnalyze.
 ; OUT: A=0 SKIP хода; A=1 MOVE на BattleMoveDestCell; A=2 ATTACK BattleTargetUnit (dest=клетка атаки).
-; Допущения (зафиксированы в Docs): «позиция-для-будущей-атаки» BestAttackOutcome не моделируется;
-; avoidStacking=false (у Knight нет AREA_SHOT-врагов); wide-прикрытие — с расами wide; value клемп ≥0.
+; Текущий exact scope: one-cell/no-castle, avoidStacking=false (в текущем ростере нет area melee);
+; wide-cover/spells/hypnotize вне scope, strength/value считаются compact 16-bit fixed-point.
 Battle_AIMeleeDefense:
                 CALL Battle_AIMeleeBestOutcome        ; isAnyEnemyCanBeAttackedImmediately (полный MBO)
                 LD   (BattleDefAnyImm), A             ;   Target/Dest ниже перезапишутся
+                CALL Battle_ComputeReachEx.crextend   ; full Reach: «достижимо вообще», не только сейчас
+                CALL Battle_BuildReachRanks           ; exact parent chain для future cover target
                 LD   A, (BattleActiveUnit)            ; speed активного (гейт speed×2)
                 CALL Battle_UnitAddr
                 LD   A, (HL)
+                CP   2                                ; Open: flying не проходит rough two-turn gate
+                JR   NZ, .dfstats
+                XOR  A
+                LD   (BattleDefAnyImm), A             ; gate выключен для Sprite; дальше нужен type
+                LD   A, (HL)
+.dfstats:
                 CALL Battle_TypeToMonId  ; type→id
                 LD   B, A
                 CALL MonsterStats_Read
@@ -4534,16 +6254,7 @@ Battle_AIMeleeDefense:
                 LD   A, (HL)
                 LD   (BattleDefFCell), A
                 ; ---- cover: первая приоритетная достижимая клетка рядом с F ----
-                LD   L, A                             ; adjBase = &BattleAdjTab[Fcell*6]
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
+                CALL Battle_AdjAddr                  ; adjBase = &BattleAdjTab[Fcell*6]
                 LD   (BattleDefAdjBase), HL
                 LD   A, #FF
                 LD   (BattleDefCover), A
@@ -4662,7 +6373,7 @@ Battle_AIMeleeDefense:
                 JR   C, .dfDloop
                 LD   A, (BattleDefDist)               ; всё недостижимо → игнор стрелка
                 CP   #FF
-                JP   Z, .dfFnext
+                JR   Z, .dfFnext
                 ; ---- гейт: AnyImm && dist > speed×2 → игнор ----
                 LD   B, A                             ; B=dist
                 LD   A, (BattleDefAnyImm)
@@ -4671,7 +6382,7 @@ Battle_AIMeleeDefense:
                 LD   A, (BattleDefActSpd)
                 ADD  A, A                             ; speed×2
                 CP   B                                ; speed×2 < dist ⇔ dist > speed×2
-                JP   C, .dfFnext
+                JR   C, .dfFnext
 .dfVal:         ; ---- archerValue = strength16(F) − dist×pen (клемп ≥0) ----
                 LD   HL, (BattleDefPen)
                 LD   A, B                             ; dist
@@ -4687,7 +6398,7 @@ Battle_AIMeleeDefense:
                 SBC  HL, DE                           ; value = strength − penalty
                 JR   NC, .dfvOK
 .dfv0:          LD   HL, 0                            ; клемп 0
-.dfvOK:         ; ---- max по value (строго >; первый при равенстве) ----
+.dfvOK:         ; ---- max по value; Open принимает и равенство → последний friendly stack ----
                 LD   A, (BattleDefBestF)
                 CP   #FF
                 JR   Z, .dfTake                       ; первый кандидат
@@ -4696,8 +6407,7 @@ Battle_AIMeleeDefense:
                 OR   A
                 SBC  HL, DE
                 POP  HL
-                JP   C, .dfFnext                      ; value < best
-                JP   Z, .dfFnext                      ; равно → первый
+                JR   C, .dfFnext                      ; только value < best; equality обновляет кандидата
 .dfTake:        LD   (BattleDefBestVal), HL
                 LD   A, (BattleDefFIdx)
                 LD   (BattleDefBestF), A
@@ -4712,6 +6422,7 @@ Battle_AIMeleeDefense:
                 CP   BATTLE_UNIT_COUNT
                 JP   C, .dfF
                 ; ======== решение ========
+                CALL Battle_ComputeReachable           ; MBO/action ниже снова только текущий ход
                 LD   A, (BattleDefBestF)
                 CP   #FF
                 JR   Z, .dfZone                       ; стрелков нет/не помочь → §2
@@ -4719,14 +6430,31 @@ Battle_AIMeleeDefense:
                 OR   A
                 JR   Z, .dfGoCover
                 LD   (BattleMBOEnMask), A             ; MBO только по блокирующим
-                CALL Battle_AIMeleeBestOutcome
+                CALL Battle_DefFullOutcome            ; exact BestAttackOutcome: immediate либо future MOVE
                 OR   A
                 JR   Z, .dfGoCover                    ; не достать → идти прикрывать
-                LD   A, 2                             ; ATTACK (Target/Dest от MBO)
                 RET
 .dfGoCover:     LD   A, (BattleDefBestCover)          ; идти на cover-клетку
                 CP   #FF
                 JR   Z, .dfApproachF                  ; cover нет (блокирован полностью) → идти к стрелку
+                LD   A, (BattleActiveUnit)            ; Open: no-retaliation Sprite может ударить,
+                CALL Battle_UnitAddr                  ; не прекращая прикрытие, если cover уже достижим
+                LD   A, (HL)
+                CP   2                                ; current roster type2 = Sprite
+                JR   NZ, .dfCoverMove
+                LD   A, (BattleDefBestCover)
+                LD   HL, BattleReach
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                OR   A
+                JR   Z, .dfCoverMove                  ; future cover: сейчас только идти
+                LD   A, 2
+                LD   (BattleMBOFull), A               ; MBO только из exact cover-клетки
+                CALL Battle_AIMeleeBestOutcome
+                OR   A
+                RET  NZ                               ; A=2: attack best adjacent enemy from cover
+.dfCoverMove:   LD   A, (BattleDefBestCover)
+                CALL Battle_ClosestTurnCell           ; future cover -> exact Open path prefix этого хода
                 LD   (BattleMoveDestCell), A
                 LD   B, A
                 LD   A, (BattleActiveUnit)            ; уже стоим на ней? → SKIP (держим прикрытие)
@@ -4751,10 +6479,9 @@ Battle_AIMeleeDefense:
                 RET
 .dfZone:        LD   A, 1                             ; §2: лучшая цель, атакуемая ИЗ СВОЕЙ половины
                 LD   (BattleMBOZoneOnly), A
-                CALL Battle_AIMeleeBestOutcome
+                CALL Battle_DefFullOutcome            ; future defensive position тоже даёт MOVE
                 OR   A
                 JR   Z, .dfSkip                       ; никого из зоны не достать → стоять (SKIP)
-                LD   A, 2                             ; ATTACK
                 RET
 .dfSkip:        XOR  A                                ; SKIP хода
                 RET
@@ -4783,9 +6510,6 @@ Battle_UnitHandFighting:
                 LD   HL, BattleArcWeak
                 CP   (HL)
                 JR   Z, .uhpop                        ; та же сторона
-                PUSH DE
-                INC  HL                               ; жив? (state+3/+4 через UnitAddr заново — проще count)
-                POP  DE
                 LD   A, C                             ; count(j)
                 PUSH DE
                 CALL Battle_UnitAddr
@@ -4800,8 +6524,6 @@ Battle_UnitHandFighting:
                 POP  BC
                 PUSH BC
                 LD   A, B                             ; dist(E, j)==1 ?
-                PUSH DE
-                POP  HL                               ; D=cell(j) → в D остаётся
                 LD   E, D
                 LD   D, A                             ; D=cell(E), E=cell(j)
                 CALL Battle_GetDistance
@@ -4854,7 +6576,7 @@ Battle_AIArcThreatMaskAt:
                 CALL Battle_IdxByte
                 LD   A, (HL)
                 OR   A
-                JP   Z, .tmnext                       ; не живой враг
+                JR   Z, .tmnext                       ; не живой враг
                 LD   A, (BattleArcEIdx)               ; dist(cand, E)==1 → угроза
                 LD   HL, BattleCellCache
                 CALL Battle_IdxByte
@@ -4877,16 +6599,7 @@ Battle_AIArcThreatMaskAt:
                 LD   (BattleFindIgnore), A
                 CALL Battle_ComputeReachEx            ; (сбрасывает ignore; портит всё)
                 LD   A, (BattleArcCandC)              ; соседи cand: достижимы врагом?
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
+                CALL Battle_AdjAddr
                 LD   B, 6
 .tmadj:         LD   A, (HL)
                 CP   #FF
@@ -4943,16 +6656,7 @@ Battle_AIArcMarkDanger:
                 LD   HL, BattleCellCache
                 CALL Battle_IdxByte
                 LD   A, (HL)
-                LD   L, A                             ; &adj[Ecell*6]
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
+                CALL Battle_AdjAddr                  ; &adj[Ecell*6]
                 LD   B, 6
 .mdwadj:        LD   A, (HL)
                 CP   #FF
@@ -4973,7 +6677,7 @@ Battle_AIArcMarkDanger:
 .mdwp:          POP  HL
 .mdwn:          INC  HL
                 DJNZ .mdwadj
-                JP   .mdnext
+                JR   .mdnext
 .mdfull:        LD   A, (BattleArcEIdx)               ; полноценный: флуд за врага (активный снят)
                 LD   (BattleReachUnit), A
                 LD   HL, BattleReachEn
@@ -4996,16 +6700,7 @@ Battle_AIArcMarkDanger:
                 JR   NZ, .mdcn                        ; уже помечена
                 PUSH HL                               ; соседи c: ReachEn≠0 → опасна
                 LD   A, C
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
+                CALL Battle_AdjAddr
                 LD   B, 6
 .mdca:          LD   A, (HL)
                 CP   #FF
@@ -5122,21 +6817,17 @@ Battle_AIArcMeleePick:
                 LD   HL, BattleThrDef
                 SUB  (HL)
                 LD   (BattleThrR), A
+                LD   A, 1                             ; этот archerDecision branch всегда hand fighting
+                LD   (BattleMeleePen), A
                 LD   A, (MonsterStatBuf + 2)          ; potMin=mod(count·dmin)
-                CALL Battle_CntMulA
-                LD   A, (BattleThrR)
-                CALL Battle_ApplyDmgMod
+                CALL Battle_CalcDamageBound
                 PUSH HL
                 LD   A, (MonsterStatBuf + 3)          ; potMax=mod(count·dmax)
-                CALL Battle_CntMulA
-                LD   A, (BattleThrR)
-                CALL Battle_ApplyDmgMod
+                CALL Battle_CalcDamageBound
                 POP  DE
                 ADD  HL, DE                           ; (potMin+potMax) — 17 бит через CF
                 RR   H
                 RR   L                                ; /2 = getPotentialDamage
-                SRL  H
-                RR   L                                ; ÷2 — мили-штраф стрелка (CalculateDamageUnit)
                 LD   (BattleArcPot), HL               ; potDmg
                 ; ---- ответка EstimateRetaliatoryDamage ----
                 POP  AF                               ; retaliated-флаг
@@ -5219,6 +6910,14 @@ Battle_AIArcMeleePick:
                 LD   (BattleTargetUnit), A
                 RET
 
+                ; Регрессия hang #01: store индекса ОБЯЗАН оставаться первым действием
+                ; .mpLoop, до чтения разреженной BattleArcAdjMask. Проверяем именно байты
+                ; production-кода штатной сборкой sjasmplus, без отдельного эмулятора.
+                ASSERT {B .mpLoop} == #79              ; LD A,C
+                ASSERT {B .mpLoop + 1} == #32          ; LD (nn),A
+                ASSERT {.mpLoop + 2} == BattleArcEIdx
+                ASSERT BATTLE_UNIT_COUNT <= 8          ; BattleArcAdjMask однобайтовая
+
 ; ★Battle_AIArcherTurn — archerDecision (ai_battle.cpp:1172) для активного СТРЕЛКА:
 ; A) позиция под угрозой И от всех угрожающих реально уйти (spd==0 или spd+2<мой) И есть
 ;    безопасная достижимая клетка → ОТСТУПИТЬ на лучшую (dist до ближ. врага max; при равенстве
@@ -5228,6 +6927,22 @@ Battle_AIArcMeleePick:
 Battle_AIArcherTurn:
                 CALL Battle_ComputeReachable          ; свой флуд (юниты=препятствия)
                 CALL Battle_AIBuildThreatCache        ; кэши enemy/cell/archer/spd
+                LD   C, 0                             ; любой живой Sprite(flying) запрещает retreat
+.arcfly:        LD   A, C                             ; (ai_battle.cpp archerDecision)
+                LD   HL, BattleEnemyCache
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                OR   A
+                JR   Z, .arcflyn
+                LD   A, C
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                CP   2
+                JP   Z, .arcHand
+.arcflyn:       INC  C
+                LD   A, C
+                CP   BATTLE_UNIT_COUNT
+                JR   C, .arcfly
                 LD   A, (BattleActiveUnit)
                 CALL Battle_UnitSpeed
                 LD   (BattleArcMySpd), A
@@ -5282,11 +6997,11 @@ Battle_AIArcherTurn:
                 ADD  HL, DE
                 LD   A, (HL)
                 OR   A
-                JP   Z, .arcCn                        ; недостижима
+                JR   Z, .arcCn                        ; недостижима
                 CP   #FF
-                JP   Z, .arcCn                        ; origin (стоять ≠ ретрит)
+                JR   Z, .arcCn                        ; origin (стоять ≠ ретрит)
                 BIT  7, A
-                JP   NZ, .arcCn                       ; под угрозой
+                JR   NZ, .arcCn                       ; под угрозой
                 ; dN = min dist(c, живые враги)
                 LD   A, #FF
                 LD   (BattleArcWeak), A               ; временно: min
@@ -5331,6 +7046,10 @@ Battle_AIArcherTurn:
                 PUSH BC
                 CALL Battle_GetDistance
                 POP  BC
+                OR   A                               ; OpenHMM2 centerKey: distance 0 и 1 равны
+                JR   NZ, .arcdcrank
+                INC  A
+.arcdcrank:
                 LD   C, A                             ; dC кандидата
                 LD   A, (BattleArcBestDC)
                 CP   C                                ; bestDC ≤ dC → хуже/равно
@@ -5344,6 +7063,10 @@ Battle_AIArcherTurn:
                 LD   D, A
                 LD   E, 49
                 CALL Battle_GetDistance
+                OR   A
+                JR   NZ, .arcstorec
+                INC  A
+.arcstorec:
                 LD   (BattleArcBestDC), A
 .arcCn:         LD   A, (BattleArcCandC)
                 LD   C, A
@@ -5422,117 +7145,54 @@ Battle_AIActiveIsArcher:
                 LD   A, 1
                 RET
 
-; Подойти к цели: среди достижимых (BattleReach) ПУСТЫХ клеток (+своя origin) выбрать ближайшую
-; к клетке цели по dist²=(Δряд)²+(Δкол)²; поставить туда active.cell. Эталон: «идти к цели» AI.
+; Подойти к цели по тому же кратчайшему flood-path, которым был посчитан приоритет. BattleReach
+; расширяется до полного поля (если caller — Defense), затем от ближайшего свободного соседа цели
+; идём назад по убывающей стоимости до последней клетки, достижимой за active.speed. Это повторяет
+; findNearestCellNextToUnit + GetPath/getClosestReachablePosition для текущих one-cell walkers.
 Battle_AIMoveToward:
-                LD   A, (BattleTargetUnit)           ; ряд/кол цели
+                CALL Battle_ComputeReachEx.crextend  ; full flood; повторный вызов при spd=98 безопасен
+                CALL Battle_BuildReachRanks          ; exact Open BFS discovery order -> ReachEn
+                LD   A, (BattleTargetUnit)           ; ближайший достижимый сосед клетки цели
                 CALL Battle_UnitAddr
                 INC  HL
                 LD   A, (HL)
-                CALL Battle_CellRowCol               ; B=ряд, A=кол
-                LD   (BattleAITCol), A
-                LD   A, B
-                LD   (BattleAITRow), A
-                LD   A, (BattleActiveUnit)           ; старт-лучшая = текущая клетка активного
-                CALL Battle_UnitAddr
-                INC  HL
-                LD   A, (HL)
-                LD   (BattleAIBestCell), A
-                CALL Battle_AICellDist
-                LD   (BattleAIBestDist), A
-                LD   C, 0
-.mtloop:        LD   A, C                            ; достижима?
-                LD   L, A
-                LD   H, 0
-                LD   DE, BattleReach
-                ADD  HL, DE
-                LD   A, (HL)
-                OR   A
-                JR   Z, .mtnext                      ; reach==0 → нет
-                LD   A, (BattleActiveUnit)            ; c == своя origin? (стоять можно)
-                CALL Battle_UnitAddr
-                INC  HL
-                LD   A, (HL)
-                CP   C
-                JR   Z, .mtcand
-                PUSH BC                              ; иначе клетка должна быть пустой
-                LD   A, C
-                CALL Battle_FindUnitAtCell
-                POP  BC
+                CALL Battle_MinReachAdj              ; A=полный cost, D=goal
                 CP   #FF
-                JR   NZ, .mtnext                     ; занята → пропуск
-.mtcand:        PUSH BC                              ; dist² этой клетки
-                LD   A, C
-                CALL Battle_AICellDist
-                LD   B, A
-                LD   A, (BattleAIBestDist)
-                CP   B
-                JR   C, .mtpop                       ; best<d → не лучше
-                JR   Z, .mtpop                       ; равно → оставить
-                LD   A, B                            ; d<best → обновить
-                LD   (BattleAIBestDist), A
-                POP  BC
-                LD   A, C
-                LD   (BattleAIBestCell), A
-                JR   .mtnext
-.mtpop:         POP  BC
-.mtnext:        INC  C
-                LD   A, C
-                CP   99
-                JR   C, .mtloop
-                LD   A, (BattleAIBestCell)            ; цель движения (клетку ставит StartMove по приходу)
+                JR   Z, .mtstay                       ; цели нет в связной компоненте
+                LD   A, D                            ; сохранить full-path goal через пересчёт Reach
+                LD   (BattleMoveDestCell), A
+                CALL Battle_ComputeReachable
+                LD   A, (BattleMoveDestCell)
+                CALL Battle_ClosestTurnCell
                 LD   (BattleMoveDestCell), A
                 RET
-
-; A=cell → A=dist²=(Δряд)²+(Δкол)² до (BattleAITRow/Col). Макс 164 (8-бит). Портит BC,DE,HL.
-Battle_AICellDist:
-                CALL Battle_CellRowCol               ; B=ряд, A=кол
-                LD   C, B                            ; C=ряд
-                LD   HL, BattleAITCol
-                SUB  (HL)                            ; кол−tcol
-                JR   NC, .cdc
-                NEG
-.cdc:           PUSH BC                              ; сохранить ряд (C)
-                CALL Battle_SqA                      ; A=Δкол²
-                POP  BC
-                LD   B, A                            ; B=Δкол²
-                LD   A, C                            ; ряд
-                LD   HL, BattleAITRow
-                SUB  (HL)
-                JR   NC, .cdr
-                NEG
-.cdr:           PUSH BC                              ; сохранить Δкол²
-                CALL Battle_SqA                      ; A=Δряд²
-                POP  BC
-                ADD  A, B                            ; +Δкол²
-                RET
-
-; A=cell → B=ряд (cell÷11), A=кол (cell mod 11). Сетка 11×9.
-Battle_CellRowCol:
-                LD   B, 0
-.rcloop:        CP   11
-                JR   C, .rcdone
-                SUB  11
-                INC  B
-                JR   .rcloop
-.rcdone:        RET
+.mtstay:        LD   A, (BattleActiveUnit)           ; недостижимая цель → остаться на origin
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   A, (HL)
+                LD   (BattleMoveDestCell), A
+                JP   Battle_ComputeReachable          ; speed-limited Reach; ReachEn ranks живут до Cautious
 
 ; ★Battle_AICautiousStop — findOptimalPositionForSubsequentAttack (ai_battle.cpp:351): при
 ; _cautiousOffensive (у врага почти нет стрелков) мили-юнит идёт к цели, но останавливается на
 ; САМОМ ДАЛЬНЕМ шаге пути с МИНИМАЛЬНОЙ угрозой (не подставляться в конце хода). Путь =
-; реконструкция по волне флуда (BattleReach: от dest к origin по убыванию волны — один из
-; кратчайших, эквивалент GetPath). Угроза шага = Σ threatCache[e] по полноценным врагам
+; реконструкция префикса текущего хода по волне флуда (BattleReach: от dest к origin по
+; убыванию волны — один из кратчайших, эквивалент GetPath). Угроза шага = Σ threatCache[e]
 ; (НЕ «слабый» AIArcEnemyWeak: свободный стрелок/speed0 — оригинал исключает стрелков не в
 ; упоре, speed0 отсеет isUnitAbleToApproachPosition), способным подойти: флуд за врага
-; (ComputeReachEx, активный «снят» = UnitRemover) достигает СОСЕДА шага (вкл. клетку врага:
+; (ComputeReachEx; исходная клетка активного остаётся препятствием, как в OpenHMM2) достигает
+; СОСЕДА шага (вкл. клетку врага:
 ; origin=#FF≠0). Обход буфера от dest к origin со СТРОГИМ < ⇔ оригинальный обход от начала
 ; пути с ≤ (оба дают самый дальний глобальный минимум). Отступление: кандидаты только в
-; пределах этого хода (оригинал оценивает весь многоходовый путь и обрезает по достижимости).
+; пределах этого хода: OpenHMM2 BattlePathfinder::buildPath тоже отбрасывает cost>speed.
 ; IN: BattleMoveDestCell (от MoveToward), BattleReach (флуд активного).
 ; OUT: BattleMoveDestCell. Портит всё (в т.ч. BattleReachEn).
 Battle_AICautiousStop:
                 LD   A, (BattleActiveUnit)           ; dest==origin → идти некуда, выходим
                 CALL Battle_UnitAddr
+                LD   A, (HL)                         ; flying Open path = одна direct landing cell
+                CP   2                               ; единственный step нельзя улучшить cautious-stop
+                RET  Z
                 INC  HL
                 LD   A, (HL)
                 LD   HL, BattleMoveDestCell
@@ -5551,47 +7211,9 @@ Battle_AICautiousStop:
                 LD   (HL), C
                 LD   HL, BattleCautLen
                 INC  (HL)
-                LD   A, C                            ; r = Reach[c] (1..spd)
-                LD   L, A
-                LD   H, 0
-                LD   DE, BattleReach
-                ADD  HL, DE
-                LD   A, (HL)
-                CP   1
-                JR   Z, .cszero                      ; волна 1 → родитель = origin, путь готов
-                DEC  A
-                LD   B, A                            ; B = искомая волна r−1
-                LD   A, C                            ; HL = &adj[c*6]
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
-                LD   C, 6
-.csadj:         LD   A, (HL)
-                CP   #FF
-                JR   Z, .csan
-                LD   (BattleCautTmp), A              ; кандидат-родитель
-                PUSH HL
-                LD   L, A
-                LD   H, 0
-                LD   DE, BattleReach
-                ADD  HL, DE
-                LD   A, (HL)
-                POP  HL
-                CP   B
-                JR   Z, .csstep                      ; волна r−1 → шаг к origin
-.csan:          INC  HL
-                DEC  C
-                JR   NZ, .csadj
-                JR   .cszero                         ; родителя нет (не должно) → путь как есть
-.csstep:        LD   A, (BattleCautTmp)
-                JR   .csrec
+                LD   A, C
+                CALL Battle_ReachParent             ; A=Open parent; Z если parent=origin
+                JR   NZ, .csrec
                 ; --- обнулить threat-аккумулятор пути ---
 .cszero:        LD   HL, BattleCautThr
                 LD   B, 12*2
@@ -5611,11 +7233,11 @@ Battle_AICautiousStop:
                 CALL Battle_AIArcEnemyWeak
                 OR   A
                 JR   NZ, .csennext
-                LD   A, (BattleCautEIdx)             ; флуд за врага, активный снят (UnitRemover)
+                LD   A, (BattleCautEIdx)             ; флуд за врага; active origin остаётся препятствием
                 LD   (BattleReachUnit), A
                 LD   HL, BattleReachEn
                 LD   (BattleReachBufPtr), HL
-                LD   A, (BattleActiveUnit)
+                LD   A, #FF
                 LD   (BattleFindIgnore), A
                 CALL Battle_ComputeReachEx
                 XOR  A                               ; шаги пути
@@ -5688,16 +7310,7 @@ Battle_AICautiousStop:
 
 ; A=cell → A=1 если у клетки есть сосед с ReachEn≠0 (вкл. origin врага #FF), иначе 0. Портит A,B,DE,HL.
 Battle_CellAdjReachEn:
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL                          ; 2c
-                ADD  HL, HL                          ; 4c
-                ADD  HL, DE                          ; 5c
-                ADD  HL, DE                          ; 6c
-                LD   DE, BattleAdjTab
-                ADD  HL, DE                          ; &adj[cell*6]
+                CALL Battle_AdjAddr                  ; &adj[cell*6]
                 LD   B, 6
 .carl:          LD   A, (HL)
                 CP   #FF
@@ -5767,17 +7380,6 @@ Battle_GetDistance:
 .abs8:          BIT  7, A                           ; A=|A| (signed 8-bit)
                 RET  Z
                 NEG
-                RET
-
-; A=A² (вход ≤12, выход ≤144, 8-бит). Портит BC.
-Battle_SqA:
-                OR   A
-                RET  Z
-                LD   C, A
-                LD   B, A
-                XOR  A
-.sqloop:        ADD  A, C
-                DJNZ .sqloop
                 RET
 
 ; HL = HL / C (беззнак. 16÷8, сдвиг-вычитание, 16 итераций). C≠0. OUT: HL=частное, A=остаток.
@@ -5867,9 +7469,19 @@ Battle_Acc24AddMul:
                 LD   (DE), A
                 RET
 
-; Нормализовать ПАРУ 24-бит величин (HL→A-ptr, DE→B-ptr) в 16-бит BattleAnlN1/N2 с сохранением
-; отношения: while (любая ≥ #8000 в low16 || байт2≠0) обе >>= 1. Портит всё.
+; Нормализовать ПАРУ 24-бит величин, не разрушая исходные analyzeBattleState суммы.
+; Копии живут в уже существующих BattleMulBuf/BattleMulBuf2.
 Battle_AnlNormPair:
+                PUSH DE
+                LD   DE, BattleMulBuf
+                LD   BC, 3
+                LDIR
+                POP  HL
+                LD   DE, BattleMulBuf2
+                LD   BC, 3
+                LDIR
+                LD   HL, BattleMulBuf
+                LD   DE, BattleMulBuf2
                 PUSH DE
                 PUSH HL
 .nploop:        POP  HL                              ; ptrA
@@ -5927,40 +7539,6 @@ Battle_AnlNormPair:
                 RR   (HL)                            ; byte1
                 DEC  HL
                 RR   (HL)                            ; byte0
-                RET
-
-; A=1 если N1×C > N2×B (строго), иначе A=0. Портит всё.
-Battle_AnlRatioGT:
-                PUSH BC
-                LD   HL, (BattleAnlN1)
-                LD   A, C
-                CALL Battle_Mul16x8                  ; MulBuf = N1×k1 (24-бит)
-                LD   HL, BattleMulBuf
-                LD   DE, BattleMulBuf2
-                LD   BC, 3
-                LDIR                                 ; → MulBuf2
-                POP  BC
-                LD   HL, (BattleAnlN2)
-                LD   A, B
-                CALL Battle_Mul16x8                  ; MulBuf = N2×k2
-                LD   A, (BattleMulBuf2 + 2)          ; MulBuf2 > MulBuf ? (24-бит, со старшего)
-                LD   HL, BattleMulBuf + 2
-                CP   (HL)
-                JR   C, .rgno
-                JR   NZ, .rgyes
-                LD   A, (BattleMulBuf2 + 1)
-                DEC  HL
-                CP   (HL)
-                JR   C, .rgno
-                JR   NZ, .rgyes
-                LD   A, (BattleMulBuf2)
-                DEC  HL
-                CP   (HL)
-                JR   C, .rgno
-                JR   Z, .rgno                        ; равно → НЕ строго больше
-.rgyes:         LD   A, 1
-                RET
-.rgno:          XOR  A
                 RET
 
 ; 24-бит сравнение (HL) < (DE) (оба ptr на LE-тройки)? A=1 да, A=0 нет. Портит всё.
@@ -6024,7 +7602,7 @@ Battle_AIAnalyze:
                 LD   D, (HL)
                 LD   A, D
                 OR   E
-                JP   Z, .aznext                      ; мёртв → пропуск
+                JR   Z, .aznext                      ; мёртв → пропуск
                 LD   A, (BattleAISide)               ; my? (side==active.side) → флаг в C
                 CP   B
                 LD   A, 1
@@ -6063,7 +7641,7 @@ Battle_AIAnalyze:
                 INC  C
                 LD   A, C
                 CP   BATTLE_UNIT_COUNT
-                JP   C, .azloop
+                JR   C, .azloop
                 ; ---- флаги ----
                 XOR  A
                 LD   (BattleDefTactics), A
@@ -6097,7 +7675,14 @@ Battle_AIAnalyze:
                 LD   DE, BattleAnlEnStr
                 CALL Battle_AnlNormPair               ; N1=my, N2=en
                 LD   C, 1
+                LD   A, (BattleActiveUnit)            ; flying current unit uses overPowerRatio 6
+                CALL Battle_UnitAddr
+                LD   A, (HL)
                 LD   B, 10
+                CP   2
+                JR   NZ, .azratio
+                LD   B, 6
+.azratio:
                 CALL Battle_AnlRatioGT                ; my×1 > en×10 ?
                 OR   A
                 RET  NZ                               ; сильно сильнее → offensive
@@ -6130,59 +7715,19 @@ Battle_AIAnalyze:
                 LD   (BattleDefTactics), A
                 RET
 
-; Клик по зоне кнопки Skip (право панели)? OUT: A=1 (NZ) попал, A=0 (Z) мимо.
+; Зоны Skip/Auto проверяет уже существующий общий Battle_MouseInRect4.
+; Границы и семантика не изменились: MIN <= coord < MAX.
+BattleSkipBtnRect:
+                DEFW BATTLE_SKIP_X0, BATTLE_SKIP_X1, BATTLE_SKIP_Y0, BATTLE_SKIP_Y1
 Battle_CheckSkipClick:
-                CALL Input_MouseX
-                LD   DE, BATTLE_SKIP_X0
-                OR   A
-                SBC  HL, DE
-                JR   C, .smiss
-                CALL Input_MouseX
-                LD   DE, BATTLE_SKIP_X1
-                OR   A
-                SBC  HL, DE
-                JR   NC, .smiss
-                CALL Input_MouseY
-                LD   DE, BATTLE_SKIP_Y0
-                OR   A
-                SBC  HL, DE
-                JR   C, .smiss
-                CALL Input_MouseY
-                LD   DE, BATTLE_SKIP_Y1
-                OR   A
-                SBC  HL, DE
-                JR   NC, .smiss
-                LD   A, 1
-                RET
-.smiss:         XOR  A
-                RET
+                LD   HL, BattleSkipBtnRect
+                JP   Battle_MouseInRect4
 
-; Клик по зоне кнопки Auto? Читает мышь (Input_MouseX/Y). OUT: A=1 (NZ) попал, A=0 (Z) мимо.
+BattleAutoBtnRect:
+                DEFW BATTLE_AUTO_X0, BATTLE_AUTO_X1, BATTLE_AUTO_Y0, BATTLE_AUTO_Y1
 Battle_CheckAutoClick:
-                CALL Input_MouseX
-                LD   DE, BATTLE_AUTO_X0
-                OR   A
-                SBC  HL, DE
-                JR   C, .miss
-                CALL Input_MouseX
-                LD   DE, BATTLE_AUTO_X1
-                OR   A
-                SBC  HL, DE
-                JR   NC, .miss
-                CALL Input_MouseY
-                LD   DE, BATTLE_AUTO_Y0
-                OR   A
-                SBC  HL, DE
-                JR   C, .miss
-                CALL Input_MouseY
-                LD   DE, BATTLE_AUTO_Y1
-                OR   A
-                SBC  HL, DE
-                JR   NC, .miss
-                LD   A, 1
-                RET
-.miss:          XOR  A
-                RET
+                LD   HL, BattleAutoBtnRect
+                JP   Battle_MouseInRect4
 
 ; Разрешена ли атака активного по BattleTargetUnit? Стрелок (shots>0 из #91, MonsterStatBuf+7)
 ; бьёт куда угодно; ближний — только если цель в соседней клетке (BattleAdjTab 99×6).
@@ -6195,16 +7740,7 @@ Battle_AttackAllowed:
                 CALL Battle_UnitAddr
                 INC  HL
                 LD   A, (HL)                       ; active cell
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L                          ; DE = cell
-                ADD  HL, HL                        ; 2c
-                ADD  HL, HL                        ; 4c
-                ADD  HL, DE                        ; 5c
-                ADD  HL, DE                        ; 6c
-                LD   DE, BattleAdjTab
-                ADD  HL, DE                        ; &adj[cell*6]
+                CALL Battle_AdjAddr                ; &adj[cell*6]
                 PUSH HL
                 LD   A, (BattleTargetUnit)
                 CALL Battle_UnitAddr
@@ -6229,24 +7765,27 @@ Battle_AttackAllowed:
                 LD   C, A                          ; C = shots (сохранить)
                 LD   A, D
                 LD   (BattleWasMelee), A           ; N2c: атака ближняя iff цель — сосед (D) → возможна ответка
-                ; --- N2b: лучник в упор → ÷2: shots>0 AND сосед ---
                 XOR  A
-                OR   C
-                JR   Z, .ampoff                    ; не лучник
-                LD   A, D
+                LD   (BattleMeleePen), A
+                LD   A, C                          ; не стрелок / кончились shots → только сосед
                 OR   A
-                JR   Z, .ampoff                    ; не сосед
-                LD   A, 1                           ; лучник + сосед → штраф
-                JR   .ampw
-.ampoff:        XOR  A
-.ampw:          LD   (BattleMeleePen), A
-                LD   A, C                          ; восстановить shots
+                JR   Z, .aamelee
+                LD   A, D                          ; выбранная цель рядом → blocked-archer melee
                 OR   A
-                JR   NZ, .aaallow                  ; стрелок → можно куда угодно
-                LD   A, D                          ; ближний: можно iff сосед (A=D: NZ можно / Z нельзя)
+                JR   NZ, .aablocked
+                LD   A, (BattleActiveUnit)         ; любой сосед-враг блокирует дальний выстрел
+                CALL Battle_UnitHandFighting
+                OR   A
+                JR   Z, .aaallow
+                XOR  A                             ; blocked другим врагом: remote target нельзя
+                RET
+.aablocked:     LD   A, 1
+                LD   (BattleMeleePen), A
+                RET
+.aamelee:       LD   A, D
                 OR   A
                 RET
-.aaallow:       LD   A, 1                          ; стрелок → можно
+.aaallow:       INC  A                             ; A=0 после OR выше; вернуть A=1 и NZ по контракту
                 RET
 
 ; Достижимые клетки АКТИВНОГО → BattleReach (обёртка над ReachEx; ignore=#FF).
@@ -6260,7 +7799,7 @@ Battle_ComputeReachable:
                 ; fallthrough → Battle_ComputeReachEx
 ; Параметризованный flood по соседям (BattleAdjTab) на глубину speed юнита (#91):
 ; юнит = (BattleReachUnit), буфер 99 = (BattleReachBufPtr), (BattleFindIgnore) = «снятый» юнит
-; (UnitRemover archerDecision; #FF=никого). buf[c]: 0=нет, 1..speed=дист, #FF=origin.
+; (UnitRemover archerDecision; #FF=никого). buf[c]: 0=нет, 1..speed=cost, #FF=origin.
 ; ЖИВЫЕ ЮНИТЫ = ПРЕПЯТСТВИЯ: flood НЕ заходит в занятые (как fheroes2 BattlePathfinder) —
 ; buf≠0 ⇒ «можно встать» (этим пользуются AI MBO/Defense-cover и ход игрока). Портит всё.
 Battle_ComputeReachEx:
@@ -6276,11 +7815,43 @@ Battle_ComputeReachEx:
                 CALL Battle_UnitAddr
                 INC  HL
                 LD   A, (HL)
+                LD   (BattleReachSrc), A            ; origin (reuse scratch in flying branch)
                 LD   E, A
                 LD   D, 0
                 LD   HL, (BattleReachBufPtr)
                 ADD  HL, DE
                 LD   (HL), #FF
+                LD   A, (BattleReachUnit)           ; current roster type2 = Sprite, FLYING
+                CALL Battle_UnitAddr
+                LD   A, (HL)
+                CP   2
+                JR   NZ, .crwalk
+                LD   C, 0                           ; flying: OpenHMM2 cost=1 anywhere; only landing matters
+.crfly:         LD   A, C
+                LD   (BattleRshCell), A
+                CALL Battle_FindUnitAtCell
+                CP   #FF
+                JR   NZ, .crfnext                   ; occupied cell cannot be destination
+                LD   A, (BattleRshCell)
+                LD   L, A
+                LD   H, 0
+                LD   DE, (BattleReachBufPtr)
+                ADD  HL, DE
+                LD   (HL), 1                        ; path cost, geometric distance is irrelevant
+.crfnext:       LD   A, (BattleRshCell)
+                INC  A
+                LD   C, A
+                CP   99
+                JR   C, .crfly
+                LD   A, #FF
+                LD   (BattleFindIgnore), A
+                RET
+.crextend:      LD   HL, BattleReachSpd              ; продолжить готовый walker flood до всего поля
+                LD   A, (HL)                         ; первый непосчитанный уровень = old speed+1
+                INC  A
+                LD   (HL), 98                        ; максимум простого пути на доске из 99 клеток
+                JR   .crpass
+.crwalk:
                 LD   A, 1                            ; шаг d=1..speed
 .crpass:        LD   (BattleReachStep), A
                 LD   HL, BattleReachSpd
@@ -6308,16 +7879,7 @@ Battle_ComputeReachEx:
                 CP   (HL)
                 JR   NZ, .crcnext                    ; buf[c]!=источник
                 LD   A, C                            ; &adj[c*6]
-                LD   L, A
-                LD   H, 0
-                LD   D, H
-                LD   E, L
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, DE
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
-                ADD  HL, DE
+                CALL Battle_AdjAddr
                 LD   B, 6
 .crnb:          LD   A, (HL)
                 PUSH HL
@@ -6353,8 +7915,8 @@ Battle_ComputeReachEx:
                 JR   .crpass
 
 ; Статус-подсказка по наведённой клетке (fheroes2 battle_interface.cpp:2889/2914/2928/3009):
-; BattleStatusMsg: 0=Turn N; 1/2=Move Peasant/Archer here; 3/4=Attack Peasant/Archer;
-; 5/6=Shoot Peasant/Archer; 7/8=View Peasant/Archer info. Пусто+достижима→Move; враг+можно→
+; BattleStatusMsg: 0=пусто; 1..4=Move/Fly, 5..8=Attack, 9..12=Shoot,
+; 13..16=View (везде младшие 2 бита = roster-тип); 17..19=кнопки. Пусто+достижима→Move;
 ; Shoot(стрелок)/Attack(ближний сосед); свой отряд (или своя клетка)→View info (faithful).
 Battle_ComputeStatus:
                 XOR  A
@@ -6379,7 +7941,17 @@ Battle_ComputeStatus:
                 JR   Z, .stview                    ; свой отряд → «View %{monster} info» (faithful)
                 CALL Battle_AttackAllowed           ; враг: можно дотянуться? (+ выставляет BattleWasMelee)
                 OR   A
-                RET  Z                              ; нельзя → Turn N
+                JR   NZ, .stattack
+                LD   A, (BattleTargetUnit)           ; melee move+attack: есть reachable сосед цели?
+                CALL Battle_UnitAddr
+                INC  HL
+                LD   A, (HL)
+                CALL Battle_MinReachAdj
+                INC  A
+                RET  Z                               ; #FF: в этот ход нельзя
+                LD   A, 1
+                LD   (BattleWasMelee), A
+.stattack:
                 ; ПО ОРИГИНАЛУ (GetBattleCursor:2928): Shoot ТОЛЬКО стрелок (isArchers=_shotsLeft>0)
                 ; И НЕ в контакте (isHandFighting → мили-меч и «Attack», даже у стрелка).
                 LD   A, (BattleActiveUnit)
@@ -6388,7 +7960,7 @@ Battle_ComputeStatus:
                 LD   B, (HL)                        ; B = остаток выстрелов
                 LD   A, (BattleTargetUnit)
                 CALL Battle_UnitAddr
-                LD   C, (HL)                        ; C = target.type (0/1)
+                LD   C, (HL)                        ; C = target.type (0..3)
                 LD   A, B
                 OR   A
                 JR   Z, .stmelee                    ; выстрелов нет → мили
@@ -6396,17 +7968,17 @@ Battle_ComputeStatus:
                 OR   A
                 JR   NZ, .stmelee
                 LD   A, C
-                ADD  A, 5                            ; Shoot: 5=Peasant,6=Archer
+                ADD  A, BATTLE_STATUS_SHOOT_BASE    ; Shoot: 9..12 по target.type
                 LD   (BattleStatusMsg), A
                 RET
 .stmelee:       LD   A, C
-                ADD  A, 3                            ; Attack: 3=Peasant,4=Archer
+                ADD  A, BATTLE_STATUS_ATTACK_BASE   ; Attack: 5..8 по target.type
                 LD   (BattleStatusMsg), A
                 RET
-.stview:        LD   A, (BattleTargetUnit)           ; «View %{monster} info»: 7=Peasant,8=Archer (по типу цели)
+.stview:        LD   A, (BattleTargetUnit)           ; «View %{monster} info»: 13..16 по типу цели
                 CALL Battle_UnitAddr
                 LD   A, (HL)                        ; target.type
-                ADD  A, 7
+                ADD  A, BATTLE_STATUS_VIEW_BASE
                 LD   (BattleStatusMsg), A
                 RET
 .stempty:       LD   A, (BattleHoverCell)            ; пусто: достижима? BattleReach[cell] in 1..speed
@@ -6422,58 +7994,48 @@ Battle_ComputeStatus:
                 LD   A, (BattleActiveUnit)           ; достижима → Move <active> here
                 CALL Battle_UnitAddr
                 LD   A, (HL)
-                INC  A                              ; 1=Move Peasant,2=Move Archer
+                ADD  A, BATTLE_STATUS_MOVE_BASE     ; 1..4=Move/Fly активного типа
                 LD   (BattleStatusMsg), A
                 RET
 .storigin:      LD   A, (BattleActiveUnit)           ; своя клетка активного → «View %{monster} info»
                 CALL Battle_UnitAddr
                 LD   A, (HL)                        ; active.type
-                ADD  A, 7                           ; 7=View Peasant,8=View Archer
+                ADD  A, BATTLE_STATUS_VIEW_BASE
                 LD   (BattleStatusMsg), A
                 RET
 
 ; Мышь вне поля: hover-подсказки КНОПОК панели (ориг. battle_interface.cpp:3274-3306):
-; Auto (0..49, 443..461) → 9 «Automatic combat modes»; Settings (0..49, 461..480) → 10
-; «Customize system options»; Skip (591..640, 443..480) → 11 «Skip this unit». Лог. коорд.
+; Auto (0..49, 443..461) → 17 «Automatic combat modes»; Settings → 18;
+; Skip (591..640, 443..480) → 19 «Skip this unit». Лог. коорд.
 Battle_StatusButtons:
-                CALL Input_MouseY
-                LD   DE, 443
-                OR   A
-                SBC  HL, DE
-                RET  C                              ; выше панели кнопок
-                PUSH HL                             ; HL = my−443
-                CALL Input_MouseX
-                LD   DE, 49
-                OR   A
-                SBC  HL, DE
-                JR   C, .leftbtns                   ; x < 49 → Auto/Settings
-                LD   DE, 591 - 49
-                OR   A
-                SBC  HL, DE
-                POP  DE                             ; (баланс стека; my больше не нужен)
-                RET  C                              ; 49..590 — статус-бары, без подсказки
-                LD   A, 11                          ; Skip this unit
-                LD   (BattleStatusMsg), A
-                RET
-.leftbtns:      POP  HL                             ; HL = my−443
-                LD   DE, 461 - 443
-                OR   A
-                SBC  HL, DE                         ; my−461
-                LD   A, 9                           ; C: my<461 → Automatic combat modes
-                JR   C, .setb
-                LD   A, 10                          ; иначе Customize system options
+                CALL Battle_CheckAutoClick
+                LD   A, BATTLE_STATUS_BUTTON_BASE   ; Automatic combat modes
+                JR   NZ, .setb
+                CALL Battle_CheckSettingsClick
+                LD   A, BATTLE_STATUS_BUTTON_BASE + 1 ; Customize system options
+                JR   NZ, .setb
+                CALL Battle_CheckSkipClick
+                RET  Z
+                LD   A, BATTLE_STATUS_BUTTON_BASE + 2 ; Skip this unit
 .setb:          LD   (BattleStatusMsg), A
                 RET
 
-; Вычислить наведённую гекс-ячейку из курсора (логич. 640×480). OUT: BattleHoverCell (#FF=нет).
-; Геометрия battle_cell.cpp:258 — row=(my−62)/42 [0..8], col=(mx−89+нечёт?22:0)/44 [0..10],
-; cell=row*11+col. Приближение прямоугольником (без точного гекс-теста) — для подсветки ок.
+; Точная Cell::GetTriangleDirection (battle_cell.cpp:258,279):
+; восьмиугольный hit-test, row-major владение общими границами и точное
+; направление треугольника для меча. OUT: Hover=#FF/ячейка, SwordDir=0..8.
 Battle_ComputeHover:
-                CALL Input_MouseY                 ; HL = my
-                LD   DE, 62                        ; CELL_OY
+                LD   A, #FF
+                LD   (BattleHoverCell), A
+                CALL Input_MouseY                 ; панель начинается ровно с y=443
+                LD   DE, 443
                 OR   A
                 SBC  HL, DE
-                JP   C, .none                      ; my < 62 — выше поля
+                RET  NC
+                ADD  HL, DE                        ; восстановить my
+                LD   DE, 62
+                OR   A
+                SBC  HL, DE
+                RET  C                            ; выше верхних ячеек
                 LD   B, 0
 .rdiv:          LD   DE, 42                        ; ROW_STEP
                 OR   A
@@ -6481,23 +8043,49 @@ Battle_ComputeHover:
                 JR   C, .rdone
                 INC  B
                 JR   .rdiv
-.rdone:         LD   A, B
-                CP   9
-                JP   NC, .none                     ; ряд > 8 — ниже поля
+.rdone:         ADD  HL, DE                        ; L = dy 0..41
+                LD   A, B
                 LD   (BattleTmpRow), A
+                LD   A, L
+                LD   (BattleTmpType), A            ; original dy для второй попытки
+                LD   A, B                          ; y=42r..42r+5 перекрывает нижнюю
+                OR   A                             ; кромку предыдущего ряда; Open берёт его первым
+                JR   Z, .current
+                LD   A, (BattleTmpType)
+                CP   6                             ; inclusive dy<=5
+                JR   NC, .current
+                ADD  A, 42
+                LD   C, A                          ; previous-row local y=42..47
+                LD   A, (BattleTmpRow)
+                DEC  A
+                CALL Battle_HexTryRow
+                RET  NZ
+.current:       LD   A, (BattleTmpRow)
+                CP   9
+                RET  NC
+                LD   A, (BattleTmpType)
+                LD   C, A
+                LD   A, (BattleTmpRow)
+                JP   Battle_HexTryRow
+
+; A=row, C=local y. OUT NZ=точная ячейка найдена, Z=нет.
+Battle_HexTryRow:
+                LD   (BattleTmpCell), A            ; candidate row
+                LD   A, C
+                CP   BATTLE_HEX_LUT_Y0
+                JR   C, .miss
+                CP   BATTLE_HEX_LUT_Y0 + BATTLE_HEX_LUT_H
+                JR   NC, .miss
+                LD   (BattleTmpSide), A            ; candidate local y
+                LD   A, (BattleTmpCell)
                 AND  1
-                LD   C, 0                           ; смещение X нечётного ряда
-                JR   Z, .even
-                LD   C, 22                          ; CELL_W/2
-.even:          CALL Input_MouseX                  ; HL = mx
-                LD   DE, 89                         ; CELL_OX
+                LD   DE, 89                        ; even row x0
+                JR   Z, .xbase
+                LD   DE, 67                        ; odd row x0 = 89-22
+.xbase:         CALL Input_MouseX
                 OR   A
-                SBC  HL, DE                         ; mx−89 (может быть <0)
-                LD   E, C
-                LD   D, 0
-                ADD  HL, DE                         ; mx−89+смещение
-                BIT  7, H
-                JP   NZ, .none                      ; <0 — слева от поля
+                SBC  HL, DE
+                JR   C, .miss
                 LD   B, 0
 .cdiv:          LD   DE, 44                         ; CELL_W
                 OR   A
@@ -6505,11 +8093,39 @@ Battle_ComputeHover:
                 JR   C, .cdone
                 INC  B
                 JR   .cdiv
-.cdone:         LD   A, B
-                CP   11                             ; WIDTH_IN_CELLS
-                JP   NC, .none                      ; колонка > 10 — справа от поля
-                LD   C, A                           ; col
-                LD   A, (BattleTmpRow)
+.cdone:         ADD  HL, DE                        ; L = local x 0..43
+                LD   A, L                          ; shared vertical edge belongs to earlier column
+                OR   A
+                JR   NZ, .owned
+                LD   A, B
+                OR   A
+                JR   Z, .owned
+                DEC  B
+                LD   L, 44
+.owned:         LD   A, B
+                CP   11
+                JR   NC, .miss
+                LD   (BattleStatusIdx), A          ; candidate col
+                LD   C, L                          ; preserve local x while forming LUT address
+                LD   A, (BattleTmpSide)
+                SUB  BATTLE_HEX_LUT_Y0
+                LD   B, A
+                LD   HL, 0
+                OR   A
+                JR   Z, .lutx
+                LD   DE, BATTLE_HEX_LUT_W
+.lutrow:        ADD  HL, DE
+                DJNZ .lutrow
+.lutx:          LD   E, C
+                LD   D, 0
+                ADD  HL, DE
+                LD   DE, GDBattleHexDirLut
+                ADD  HL, DE
+                CALL GData_ReadByte                ; exact direction 0..8 / #FF outside
+                CP   #FF
+                JR   Z, .miss
+                LD   (BattleSwordDir), A
+                LD   A, (BattleTmpCell)
                 LD   B, A
                 ADD  A, A                           ; 2r
                 ADD  A, A                           ; 4r
@@ -6517,11 +8133,43 @@ Battle_ComputeHover:
                 ADD  A, B                           ; 9r
                 ADD  A, B                           ; 10r
                 ADD  A, B                           ; 11r = row*11
+                LD   C, A
+                LD   A, (BattleStatusIdx)
                 ADD  A, C                           ; + col
                 LD   (BattleHoverCell), A
+                LD   A, 1
+                OR   A
                 RET
-.none:          LD   A, #FF
-                LD   (BattleHoverCell), A
+.miss:          XOR  A
+                RET
+
+; A=cell -> emit the cell top-left FT_VERTEX2F used by the 44x52 shadow mask.
+; GDBattleCellAnchor stores (cell centre, cell bottom-9) in physical 1/16 px;
+; subtract (22,43) logical pixels. Rounding differs from the former generated
+; table by at most 1/16 physical pixel and removes 792 duplicated overlay bytes.
+Battle_EmitCellShadowVertex:
+                CALL Battle_SetCellAnchor
+                LD   HL, (BattleTmpAnchX)
+                LD   DE, -563                     ; round(22 * 25.6)
+                ADD  HL, DE
+                LD   (RenderPathVertexX), HL
+                LD   HL, (BattleTmpAnchY)
+                LD   DE, -1101                    ; round(43 * 25.6)
+                ADD  HL, DE
+                LD   (RenderPathVertexY), HL
+                JP   Render_WriteVertex2FCmd
+
+; NZ while an action animation owns the battlefield. Used by renderer to hide
+; stale reach/hover/contour/cursor state until the immutable action completes.
+Battle_ActionActive:
+                LD   A, (BattleMoveActive)
+                OR   A
+                RET  NZ
+                LD   A, (BattleAtkActive)
+                OR   A
+                RET  NZ
+                LD   A, (BattleDeathActive)
+                OR   A
                 RET
 
 ; Рендер боя: новый DL = Battle_DL (CLEAR + два битмапа поля ×1.6) + подсветка ячейки + курсор + swap.
@@ -6534,12 +8182,17 @@ Render_Battle:
                 LD   HL, Battle_DL
                 LD   BC, Battle_DL_SIZE
                 CALL Render_CmdBufCopy
-                ; ФИНАЛ (BattleResult≠0): модальное окно итога поверх. ВСЁ поле (тени достижимости,
-                ; 99 счёт-баров, контуры, статус) — пропускаем: за окном не видно, а CMD-FIFO=4096Б
-                ; переполняется (поздние команды бьются). Рисуем только фон + окно итога + потери.
+                ; RESULT keeps the final arena snapshot visible below the modal: corpses, survivors,
+                ; troop counts and the final action log remain, while reach/hover/contour are hidden.
                 LD   A, (BattleResult)
                 OR   A
-                JP   NZ, .no_status
+                JP   NZ, .result_units
+                CALL Battle_RenderPanelPressed      ; exact TEXTBAR press/drag visual for panel buttons
+                CALL Battle_ActionActive
+                JP   NZ, .contour_done              ; action: no reach, hover shadow or selected contour
+                CALL Battle_AIControlsActive
+                OR   A
+                JP   NZ, .contour_done              ; Open hides movement/cursor shadows on AI turns
                 ; --- ДОСТИЖИМЫЕ КЛЕТКИ активного: тень на пустых клетках в радиусе speed (#91).
                 ;     BattleReach уже посчитан в Battle_Update; шейдим reach 1..speed И пустые. ---
                 LD   HL, Battle_Shadow_Pre_DL
@@ -6555,54 +8208,29 @@ Render_Battle:
                 LD   A, (HL)
                 OR   A
                 JR   Z, .rshnext                     ; недостижима
-                CP   #FF
-                JR   Z, .rshnext                     ; origin (под активным)
-                LD   A, (BattleRshCell)              ; пустая? FindUnitAtCell==#FF
-                CALL Battle_FindUnitAtCell
-                CP   #FF
-                JR   NZ, .rshnext                    ; занято юнитом
-                LD   A, (BattleRshCell)              ; вершина top-left = BattleCellVerts[c*8]
-                LD   L, A
-                LD   H, 0
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                LD   DE, BattleCellVerts
-                ADD  HL, DE
-                LD   BC, 4
-                CALL Render_CmdBufCopy
+                LD   A, (BattleRshCell)
+                CALL Battle_EmitCellShadowVertex    ; top-left from the canonical cell anchor
 .rshnext:       LD   A, (BattleRshCell)
                 INC  A
                 LD   (BattleRshCell), A
                 CP   99
                 JR   C, .rsh
-                LD   HL, Battle_Shadow_Post_DL
-                LD   BC, Battle_Shadow_Post_DL_SIZE
-                CALL Render_CmdBufCopy
                 ; --- ГЕКС-ТЕНЬ наведённой клетки (faithful hover, как fheroes2 _hexagonCursorShadow:
                 ;     тёмная ШЕСТИУГОЛЬНАЯ тень, НЕ жёлтый прямоугольник). Спрайт-маска ПОД юнитами.
                 ;     Активный-отряд индикатор (контур спрайта) — отдельный TODO. ---
                 LD   A, (BattleHoverCell)
                 CP   #FF
-                JR   Z, .no_shadow
+                JR   Z, .shadow_done
                 PUSH AF
-                LD   HL, Battle_Shadow_Pre_DL
-                LD   BC, Battle_Shadow_Pre_DL_SIZE
+                LD   HL, Battle_HoverShadow_Palette_DL ; alpha2 hover after alpha4 reach, same open BITMAPS
+                LD   BC, Battle_HoverShadow_Palette_DL_SIZE
                 CALL Render_CmdBufCopy
                 POP  AF
-                LD   L, A
-                LD   H, 0
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                       ; cell*8
-                LD   DE, BattleCellVerts
-                ADD  HL, DE
-                LD   BC, 4                          ; первая FT_VERTEX2F = top-left клетки
-                CALL Render_CmdBufCopy
+                CALL Battle_EmitCellShadowVertex    ; first/top-left FT_VERTEX2F of the cell
+.shadow_done:
                 LD   HL, Battle_Shadow_Post_DL
                 LD   BC, Battle_Shadow_Post_DL_SIZE
                 CALL Render_CmdBufCopy
-.no_shadow:
                 LD   A, (BattleMoveActive)         ; активный движется → контур не рисуем (застрял бы на старой клетке)
                 OR   A
                 JP   NZ, .contour_done
@@ -6625,7 +8253,7 @@ Render_Battle:
                 LD   A, (HL)                      ; active.count_lo
                 INC  HL
                 OR   (HL)                         ; | count_hi
-                JP   Z, .contour_done             ; активный мёртв → контур НЕ рисуем (faithful + защита DL)
+                JR   Z, .contour_done             ; активный мёртв → контур НЕ рисуем (faithful + защита DL)
                 LD   A, (BattleTmpType)           ; вариант = type*2+side
                 ADD  A, A
                 LD   C, A
@@ -6636,6 +8264,19 @@ Render_Battle:
                 CALL Battle_CalcAnimSlot
                 LD   A, (BattleTmpCell)            ; якорь клетки активного
                 CALL Battle_SetCellAnchor
+                LD   A, (BattleContourCycle)       ; copy one FT_COLOR_RGB command from #91
+                ADD  A, A
+                ADD  A, A
+                LD   L, A
+                LD   H, 0
+                LD   DE, GDBattleContourColorTab
+                ADD  HL, DE
+                LD   DE, BattleAnchBuf
+                LD   C, 4
+                CALL Battle_GDCopy
+                LD   DE, (BattleAnchBuf)
+                LD   HL, (BattleAnchBuf + 2)
+                CALL Render_CmdBufWrite32
                 LD   HL, Battle_Contour_Begin_DL
                 LD   BC, Battle_Contour_Begin_DL_SIZE
                 CALL Render_CmdBufCopy
@@ -6663,6 +8304,7 @@ Render_Battle:
                 LD   BC, Battle_Contour_End_DL_SIZE
                 CALL Render_CmdBufCopy
 .contour_done:
+.result_units:
                 ; --- ДИНАМИЧЕСКИЕ ЮНИТЫ (ПО ОРИГИНАЛУ, 2 прохода): сначала ТРУПЫ (последний
                 ;     DEATH-кадр, лежат до конца боя — RedrawCorpses), затем живые/умирающий. ---
                 LD   HL, Battle_Units_Begin_DL
@@ -6677,100 +8319,21 @@ Render_Battle:
                 LD   HL, Battle_Units_End_DL
                 LD   BC, Battle_Units_End_DL_SIZE
                 CALL Render_CmdBufCopy
-                CALL Battle_RenderArrow             ; летящая стрела лучника поверх поля (если в полёте)
-                ; --- СЧЁТЧИКИ ОТРЯДОВ (fheroes2 RedrawTroopCount): тёмные бары + числа над живыми.
-                ;     Проход 1 — бары (RECTS); проход 2 — числа (Render_Number16C, цифры в #0C95xx
-                ;     персистентны, палитра OBJECT_OPAQUE @ #079200 — оба выше battle payload). ---
-                LD   HL, Battle_CountBar_Pre_DL
-                LD   BC, Battle_CountBar_Pre_DL_SIZE
-                CALL Render_CmdBufCopy
-                LD   HL, BattleUnitState
-                LD   (BattleUnitPtr), HL
-                LD   B, BATTLE_UNIT_COUNT
-.barloop:       PUSH BC
-                LD   HL, (BattleUnitPtr)
-                INC  HL                            ; &cell
-                LD   A, (HL)
-                LD   (BattleTmpCell), A
-                INC  HL
-                INC  HL                            ; &count_lo
-                LD   A, (HL)
-                LD   C, A
-                INC  HL
-                LD   A, (HL)                       ; count_hi
-                LD   HL, (BattleUnitPtr)
-                LD   DE, BATTLE_UNIT_STATE_SIZE
-                ADD  HL, DE
-                LD   (BattleUnitPtr), HL
-                OR   C
-                JP   Z, .barskip                   ; count 0 → мёртв, бар не рисуем
-                LD   A, (BattleTmpCell)            ; бар = якорь клетки ± смещения (таблица не нужна)
-                CALL Battle_SetCellAnchor
-                LD   HL, (BattleTmpAnchX)
-                LD   DE, -BATTLE_CNTBAR_DX
-                ADD  HL, DE
-                LD   (RenderPathVertexX), HL
-                LD   HL, (BattleTmpAnchY)
-                LD   DE, BATTLE_CNTBAR_DY0
-                ADD  HL, DE
-                LD   (RenderPathVertexY), HL
-                CALL Render_WriteVertex2FCmd       ; верх-лево бара
-                LD   HL, (BattleTmpAnchX)
-                LD   DE, BATTLE_CNTBAR_DX
-                ADD  HL, DE
-                LD   (RenderPathVertexX), HL
-                LD   HL, (BattleTmpAnchY)
-                LD   DE, BATTLE_CNTBAR_DY1
-                ADD  HL, DE
-                LD   (RenderPathVertexY), HL
-                CALL Render_WriteVertex2FCmd       ; низ-право бара
-.barskip:       POP  BC
-                DJNZ .barloop
-                LD   HL, Battle_CountBar_Post_DL
-                LD   BC, Battle_CountBar_Post_DL_SIZE
-                CALL Render_CmdBufCopy
-                ; проход 2 — числа поверх баров
-                LD   HL, Battle_Count_Begin_DL
-                LD   BC, Battle_Count_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
-                LD   HL, BattleUnitState
-                LD   (BattleUnitPtr), HL
-                LD   B, BATTLE_UNIT_COUNT
-.numloop:       PUSH BC
-                LD   HL, (BattleUnitPtr)
-                INC  HL                            ; &cell
-                LD   A, (HL)
-                LD   (BattleTmpCell), A
-                INC  HL
-                INC  HL                            ; &count_lo
-                LD   E, (HL)
-                INC  HL
-                LD   D, (HL)                       ; DE = count
-                LD   HL, (BattleUnitPtr)
-                PUSH DE
-                LD   DE, BATTLE_UNIT_STATE_SIZE
-                ADD  HL, DE
-                LD   (BattleUnitPtr), HL
-                POP  DE
-                LD   A, D
-                OR   E
-                JP   Z, .numskip                   ; count 0 → мёртв
-                PUSH DE                            ; сохранить count
-                LD   A, (BattleTmpCell)            ; перо = якорь клетки (центр X, y бара)
-                CALL Battle_SetCellAnchor
-                LD   HL, (BattleTmpAnchX)
-                LD   (ResPenX), HL
-                LD   HL, (BattleTmpAnchY)
-                LD   DE, BATTLE_CNTPEN_DY
-                ADD  HL, DE
-                LD   (ResPenY), HL
-                POP  HL                            ; HL = count
-                CALL Battle_DrawCountNum          ; центрир. число СВОИМИ цифрами боя (глоб.DigitTable затёрт payload'ом)
-.numskip:       POP  BC
-                DJNZ .numloop
-                LD   HL, Battle_Count_End_DL
-                LD   BC, Battle_Count_End_DL_SIZE
-                CALL Render_CmdBufCopy
+                LD   A, (BattleResult)               ; result reuses ArrowActive as ping-pong index
+                OR   A
+                CALL Z, Battle_RenderArrow           ; never interpret that index as a live missile
+                ; --- СЧЁТЧИКИ ОТРЯДОВ (точный RedrawTroopCount): TEXTBAR[10], переменная
+                ;     ширина цифр и K; во время action скрывается только участвующий отряд. ---
+                CALL Battle_CopyCountBegin
+                XOR  A
+.countloop:     PUSH AF
+                CALL Battle_DrawCountForUnit
+                POP  AF
+                INC  A
+                CP   BATTLE_UNIT_COUNT
+                JR   C, .countloop
+                CALL Battle_CopyCountEnd
+.status:
                 ; --- СТАТУС-БАР панели (КАК ВИДИТ ИГРОК, battle-no-turn-n-label): идёт движение →
                 ;     «Moved …: from [src] to [dst].»; иначе событие → «X do N damage[. M perish]»;
                 ;     иначе hover-подсказка; msg==0 → ПУСТО («Turn N» игрок в оригинале НЕ видит).
@@ -6778,33 +8341,41 @@ Render_Battle:
                 OR   A
                 JR   Z, .st_noMove
                 CALL Battle_RenderMoveLine         ; строка движения (собственный пролог+эпилог)
-                JP   .no_status
+                JR   .st_lower                     ; upper action line не заменяет lower hover line
 .st_noMove:     LD   A, (BattleEvtActive)
                 OR   A
                 JR   Z, .st_normal
                 CALL Battle_RenderEventLine        ; строка события (собственный пролог+эпилог)
-                JP   .no_status
-.st_normal:     LD   A, (BattleStatusMsg)
-                OR   A
-                JP   Z, .no_status                 ; msg==0 → ПУСТАЯ строка (НИКАКОГО «Turn N»)
-                CP   5                             ; Shoot (5/6) → составная строка с ЖИВЫМ остатком
-                JR   Z, .st_shoot
-                CP   6
-                JR   Z, .st_shoot
-                LD   HL, Battle_Status_Begin_DL    ; общий префикс (палитра + BEGIN BITMAPS)
-                LD   BC, Battle_Status_Begin_DL_SIZE
-                CALL Render_CmdBufCopy
+                JR   .st_lower
+.st_normal:
+.st_lower:      CALL Battle_ActionActive
+                JR   NZ, .no_status                 ; action owns upper line; stale hover is hidden
                 LD   A, (BattleStatusMsg)
-                JR   .st_verb
+                OR   A
+                JR   NZ, .st_have_msg
+                CALL Battle_RenderTurnStatus       ; GetBattleCursor fallback: "Turn N"
+                JR   .no_status
+.st_have_msg:
+                CP   BATTLE_STATUS_BUTTON_BASE
+                JR   NC, .st_button
+                CP   BATTLE_STATUS_SHOOT_BASE
+                JR   C, .st_field                  ; Move/Fly или Attack
+                CP   BATTLE_STATUS_VIEW_BASE
+                JR   C, .st_shoot                  ; Shoot ×4 типа
+.st_field:      CALL Battle_RenderFieldStatus      ; head + 4-типное имя + suffix
+                JR   .no_status
 .st_shoot:      CALL Battle_RenderShootStatus      ; «Shoot X (N shot(s) left)» (свой пролог+эпилог)
-                JP   .no_status
-.st_verb:       DEC  A                            ; 1-based → 0-based hover-подсказка
+                JR   .no_status
+.st_button:     SUB  BATTLE_STATUS_BUTTON_BASE     ; 17..19 → 0..2
+                CP   BATTLE_STATUS_BUTTON_COUNT
+                JR   NC, .no_status                 ; жёсткая защита таблицы
                 LD   (BattleStatusIdx), A
-                LD   A, (BattleStatusIdx)          ; префикс BattleStatusPreTab[idx]
+                CALL Battle_CopyStatusBegin        ; палитра + BEGIN BITMAPS
+                LD   A, (BattleStatusIdx)          ; префикс готовой кнопочной строки
                 ADD  A, A
                 LD   L, A
                 LD   H, 0
-                LD   DE, BattleStatusPreTab
+                LD   DE, BattleStatusButtonPreTab
                 ADD  HL, DE
                 LD   E, (HL)
                 INC  HL
@@ -6812,18 +8383,16 @@ Render_Battle:
                 EX   DE, HL
                 LD   BC, BATTLE_STATUS_PRE_SIZE
                 CALL Render_CmdBufCopy
-                LD   A, (BattleStatusIdx)          ; вершина BattleStatusVertTab + idx*4
+                LD   A, (BattleStatusIdx)          ; вершина buttonVert + idx*4
                 LD   L, A
                 LD   H, 0
                 ADD  HL, HL
                 ADD  HL, HL
-                LD   DE, BattleStatusVertTab
+                LD   DE, BattleStatusButtonVertTab
                 ADD  HL, DE
                 LD   BC, 4
                 CALL Render_CmdBufCopy
-.st_end:        LD   HL, Battle_Status_End_DL
-                LD   BC, Battle_Status_End_DL_SIZE
-                CALL Render_CmdBufCopy
+.st_end:        CALL Battle_CopyStatusEnd
 .no_status:
                 ; --- ПКМ-ПОПАП ArmyInfo (пока ПКМ зажат) поверх поля, под курсором ---
                 LD   A, (BattleHelpShow)           ; ПКМ-справка ЗАМЕЩАЕТ окна (одна область)
@@ -6837,18 +8406,45 @@ Render_Battle:
                 CALL NZ, Battle_RenderSettings
                 JR   .winsdone
 .helpwin:       CALL Battle_RenderHelp
+                JR   .no_result                     ; popup replaces the shared result/settings/ArmyInfo window
 .winsdone:      ; --- ОКНО ИТОГА (faithful: WINLOSE-рамка + баннер) если бой окончен ---
                 LD   A, (BattleResult)
                 OR   A
                 JR   Z, .no_result
+                LD   A, (BattleResultFadeTick)
+                OR   A
+                JR   NZ, .no_result                 ; FadeArena shows only the final battlefield snapshot
                 LD   HL, Battle_WinDlg_DL           ; ГЛОБАЛЬНАЯ тень (одна формула на все окна)
                 LD   BC, Battle_WinDlg_DL_SIZE
                 CALL Render_WindowShadowDL
                 LD   HL, Battle_WinDlg_DL
                 LD   BC, Battle_WinDlg_DL_SIZE
                 CALL Render_CmdBufCopy
+                LD   HL, Battle_ResultAnim_Pre_DL    ; independent base+visible banner frame
+                LD   BC, Battle_ResultAnim_Pre_DL_SIZE
+                CALL Render_CmdBufCopy
+                LD   A, (BattleResultAnimBuf)
+                OR   A
+                LD   HL, Battle_ResultAnimSrc0_DL
+                JR   Z, .result_anim_src
+                LD   HL, Battle_ResultAnimSrc1_DL
+.result_anim_src:
+                LD   BC, BATTLE_RESULT_ANIM_SRC_DL_SIZE
+                CALL Render_CmdBufCopy
+                LD   HL, Battle_ResultAnim_Post_DL
+                LD   BC, Battle_ResultAnim_Post_DL_SIZE
+                CALL Render_CmdBufCopy
                 CALL Battle_RenderWinText          ; нативные надписи окна поверх (без ×1.6-рвани)
                 CALL Battle_RenderCasualties       ; потери: иконы MONS32 + счёт убитых / «None» (faithful)
+                LD   A, (BattleResultInput)          ; pressed iff capture began inside OK
+                CP   2
+                JR   NZ, .no_result_pressed
+                CALL Battle_ResultOkHit
+                JR   Z, .no_result_pressed          ; drag-out возвращает released кадр
+                LD   HL, Battle_WinOkayPressed_DL
+                LD   BC, Battle_WinOkayPressed_DL_SIZE
+                CALL Render_CmdBufCopy
+.no_result_pressed:
 .no_result:
                 ; (жёлтая подсветка наведённой ячейки убрана — не по оригиналу; курсор поверх всего)
                 CALL Battle_RenderCursor           ; форма курсора по теме hover (GetBattleCursor)
@@ -6863,11 +8459,10 @@ Render_Battle:
                 LD   A, (BattleResult)
                 LD   (DE), A
                 INC  DE
-                LD   HL, BattleCasK0               ; +29..32: CasK0/K1 (диагностика потерь)
+                LD   HL, BattleCasKills + 4        ; +29..32: defender type2/type3 casualties
                 LD   BC, 4
                 LDIR
-                CALL Render_SwapFrameDMA
-                RET
+                JP   Render_SwapFrameDMA
 
 ; Battle_RenderCursor — ФОРМА курсора ПО ОРИГИНАЛУ (GetBattleCursor, battle_interface.cpp:2879):
 ; вне поля → WAR_POINTER; msg==0 → WAR_NONE; Move→WAR_MOVE; Shoot→WAR_ARROW; View→WAR_INFO;
@@ -6881,6 +8476,8 @@ Battle_RenderCursor:
                 LD   A, (BattleResult)             ; окно итога → ВСЕГДА стрелка (ориг.
                 OR   A                             ;   SetThemes(WAR_POINTER), b_interface.cpp:1383)
                 JR   NZ, .pointer
+                CALL Battle_ActionActive
+                JR   NZ, .pointer                  ; action: no stale move/sword/info cursor
                 LD   A, (ArmyInfoShow)             ; ПКМ-попап — тоже стрелка (модальная пауза)
                 OR   A
                 JR   NZ, .pointer
@@ -6890,130 +8487,67 @@ Battle_RenderCursor:
                 LD   A, (BattleHelpShow)           ; ПКМ-справка — стрелка (модальная пауза)
                 INC  A                             ; #FF+1=0 → нет справки
                 JR   NZ, .pointer
-                LD   A, (BattleHoverCell)          ; вне поля/на панели → обычная стрелка
+                LD   A, (BattleHoverCell)          ; в зазоре между гексами Open оставляет WAR_NONE
                 CP   #FF
                 JR   NZ, .onfield
+                LD   HL, (CursorPixelY)
+                LD   DE, 443
+                OR   A
+                SBC  HL, DE
+                JR   C, .none                      ; battleFieldRect, но не внутри Cell
 .pointer:
                 LD   A, CURSOR_BATTLE_BASE_INDEX + 4   ; WAR_POINTER
                 JR   .setidx
 .onfield:       LD   A, (BattleStatusMsg)
-                CP   9
-                JR   C, .ok
-                XOR  A                             ; msg вне 0..8 → None
-.ok:            CP   3                             ; Attack (3/4) → направленный меч
-                JR   Z, .sword
-                CP   4
-                JR   Z, .sword
-                LD   E, A
-                LD   D, 0
-                LD   HL, BattleCursorTab
-                ADD  HL, DE
-                LD   A, (HL)
+                OR   A
+                JR   Z, .none                      ; 0 → WAR_NONE
+                CP   BATTLE_STATUS_ATTACK_BASE
+                JR   C, .move                      ; 1..4 → WAR_MOVE
+                CP   BATTLE_STATUS_SHOOT_BASE
+                JR   C, .sword                     ; 5..8 → направленный меч
+                CP   BATTLE_STATUS_VIEW_BASE
+                JR   C, .arrow                     ; 9..12 → WAR_ARROW
+                CP   BATTLE_STATUS_BUTTON_BASE
+                JR   C, .info                      ; 13..16 → WAR_INFO
+.none:          LD   A, CURSOR_BATTLE_BASE_INDEX + 0
+                JR   .setidx
+.move:          LD   A, (BattleStatusMsg)         ; GetBattleCursor: only Sprite (roster type 2) flies
+                CP   BATTLE_STATUS_MOVE_BASE + 2
+                LD   A, CURSOR_BATTLE_BASE_INDEX + 1
+                JR   NZ, .setidx
+                LD   A, CURSOR_BATTLE_FLY_INDEX   ; literal CMSECO.ICN[2] / Cursor::WAR_FLY
+                JR   .setidx
+.arrow:         LD   A, CURSOR_BATTLE_BASE_INDEX + 2
+                JR   .setidx
+.info:          LD   A, CURSOR_BATTLE_BASE_INDEX + 3
 .setidx:        LD   (CursorSpriteIndex), A
                 JP   Render_CursorCmd
 .sword:         CALL Battle_SwordCursor            ; A = спрайт меча по направлению
                 JR   .setidx
-BattleCursorTab:                                   ; [BattleStatusMsg] → индекс боевого курсора
-                DEFB CURSOR_BATTLE_BASE_INDEX + 0  ; 0 пусто → WAR_NONE
-                DEFB CURSOR_BATTLE_BASE_INDEX + 1  ; 1 Move
-                DEFB CURSOR_BATTLE_BASE_INDEX + 1  ; 2 Move
-                DEFB CURSOR_BATTLE_BASE_INDEX + 0  ; 3 Attack (меч — отдельная ветка)
-                DEFB CURSOR_BATTLE_BASE_INDEX + 0  ; 4 Attack
-                DEFB CURSOR_BATTLE_BASE_INDEX + 2  ; 5 Shoot → WAR_ARROW
-                DEFB CURSOR_BATTLE_BASE_INDEX + 2  ; 6 Shoot
-                DEFB CURSOR_BATTLE_BASE_INDEX + 3  ; 7 View  → WAR_INFO
-                DEFB CURSOR_BATTLE_BASE_INDEX + 3  ; 8 View
 
 ; Направленный меч атаки: зона мыши в hover-клетке → направление (0=TL,1=TOP,2=TR,3=R,4=BR,
 ; 5=BOTTOM,6=BL,7=L — по часовой); недоступное → ближайшее по часовой/против (оригинальный
 ; поиск); доступность = сосед-клетка с той стороны достижима (BattleReach≠0, вкл. origin).
 ; OUT: A = индекс спрайта меча. Портит A,BC,DE,HL.
 Battle_SwordCursor:
-                LD   A, (BattleHoverCell)          ; центр клетки в ЛОГ. коорд. (мышь — лог. 640×480):
-                LD   L, A                          ;   cx = 111 − 22·odd + 44·col, cy = 88 + 42·row
-                LD   H, 0
-                LD   C, 11
-                CALL Battle_Div16by8               ; L = row, A = col
-                PUSH AF                            ; col
-                LD   A, L
-                LD   (BattleSwordDir), A           ; временно row
-                LD   H, 0                          ; cy = 88 + 42·row (42r = 32r+8r+2r)
-                ADD  HL, HL                        ; 2r
+                LD   A, #FF
+                LD   (BattleTmpCell), A            ; выбранная reachable клетка подхода (если найдётся)
+                LD   A, (BattleSwordDir)           ; exact GetTriangleDirection уже посчитан hover LUT
+                CP   8                             ; CENTER enum: TL,L,T,BL,TR,B,R,BR
+                JR   NZ, .havedir
+                LD   HL, BattleCenterDirOrder
+                LD   B, 8
+.centerfind:    LD   C, (HL)
                 PUSH HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; 8r
-                PUSH HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; 32r
-                POP  DE
-                ADD  HL, DE
-                POP  DE
-                ADD  HL, DE                        ; 42r
-                LD   DE, 88
-                ADD  HL, DE
-                EX   DE, HL                        ; DE = cy
-                LD   HL, (CursorPixelY)
+                CALL .avail
+                POP  HL
                 OR   A
-                SBC  HL, DE                        ; HL = dy (лог.)
-                PUSH HL
-                POP  BC                            ; BC = dy (сохранить)
-                POP  AF                            ; col
-                LD   L, A                          ; cx = 111 − 22·odd + 44·col (44c = 32c+8c+4c)
-                LD   H, 0
-                ADD  HL, HL
-                ADD  HL, HL                        ; 4c
-                PUSH HL
-                ADD  HL, HL                        ; 8c
-                PUSH HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; 32c
-                POP  DE
-                ADD  HL, DE
-                POP  DE
-                ADD  HL, DE                        ; 44c
-                LD   DE, 111
-                ADD  HL, DE
-                LD   A, (BattleSwordDir)           ; row: нечётный ряд смещён влево на 22
-                AND  1
-                JR   Z, .cxok
-                LD   DE, -22
-                ADD  HL, DE
-.cxok:          EX   DE, HL                        ; DE = cx
-                LD   HL, (CursorPixelX)
-                OR   A
-                SBC  HL, DE                        ; HL = dx (лог.)
-                EX   DE, HL                        ; DE = dx
-                LD   H, B                          ; HL = dy
-                LD   L, C
-                ; зона (ЛОГ. px, ≈ трети гекса 44×52): dy<−9 верх, dy>9 низ, иначе середина
-                PUSH DE
-                LD   DE, 9
-                ADD  HL, DE                        ; dy+9
-                POP  DE
-                BIT  7, H
-                JR   NZ, .top                      ; dy < −9
-                PUSH DE
-                LD   DE, -19
-                ADD  HL, DE                        ; dy−10
-                POP  DE
-                BIT  7, H
-                JR   Z, .bottom                    ; dy ≥ 10
-                LD   C, 7                          ; середина: LEFT
-                BIT  7, D
-                JR   NZ, .havedir                  ; dx<0 → LEFT
-                LD   C, 3                          ; иначе RIGHT
-                JR   .havedir
-.top:           CALL .colsel                       ; C = 0/1/2 (TL/TOP/TR)
-                JR   .havedir
-.bottom:        CALL .colsel                       ; 0/1/2 → 6/5/4 (BL/BOTTOM/BR)
-                LD   A, 6
-                SUB  C
-                LD   C, A
-.havedir:       LD   A, C                          ; поиск доступного: k=0, потом +k (час.) / −k
-                LD   (BattleSwordDir), A
-                LD   A, (BattleHoverCell)
-                LD   A, (BattleActiveUnit)
-                LD   B, 0
+                JR   NZ, .sfound
+                INC  HL
+                DJNZ .centerfind
+                LD   C, 0                          ; unreachable defensive fallback
+                JR   .sfound
+.havedir:       LD   B, 0                          ; current, then clockwise / anticlockwise
 .sfind:         LD   A, (BattleSwordDir)
                 ADD  A, B
                 AND  7
@@ -7038,6 +8572,7 @@ Battle_SwordCursor:
                 LD   A, (BattleSwordDir)           ; фолбэк (не должно случаться): исходное
                 LD   C, A
 .sfound:        LD   A, C
+                LD   (BattleSwordDir), A           ; финальное, а не исходное направление
                 LD   HL, BattleDirSwordTab         ; направление → спрайт меча
                 LD   E, C
                 LD   D, 0
@@ -7055,52 +8590,31 @@ Battle_SwordCursor:
                 PUSH BC
                 LD   C, A                          ; C = колонка AdjTab
                 LD   A, (BattleHoverCell)
-                LD   L, A
-                LD   H, 0
-                ADD  HL, HL                        ; ×2
-                LD   E, L
-                LD   D, H
-                ADD  HL, HL                        ; ×4
-                ADD  HL, DE                        ; ×6
+                CALL Battle_AdjAddr
                 LD   E, C
                 LD   D, 0
-                ADD  HL, DE
-                LD   DE, BattleAdjTab
                 ADD  HL, DE
                 LD   A, (HL)                       ; сосед с этой стороны
                 POP  BC
                 CP   #FF
                 JR   Z, .nav                       ; за краем поля
+                PUSH AF                             ; сохранить candidate cell до проверки Reach
                 LD   L, A                          ; достижим? (BattleReach: 0=нет, #FF=origin, иначе да)
                 LD   H, 0
                 LD   DE, BattleReach
                 ADD  HL, DE
                 LD   A, (HL)
                 OR   A
-                JR   Z, .nav
+                JR   Z, .navpop
+                POP  AF
+                LD   (BattleTmpCell), A
                 LD   A, 1
                 RET
+.navpop:        POP  AF
 .nav:           XOR  A
                 RET
-; по dx (DE, лог.): < −7 → C=0 (левая треть), > 7 → C=2 (правая), иначе C=1 (середина)
-.colsel:        PUSH DE
-                EX   DE, HL                        ; HL = dx
-                LD   DE, 7
-                ADD  HL, DE                        ; dx+7
-                BIT  7, H
-                JR   NZ, .csl
-                LD   DE, -15
-                ADD  HL, DE                        ; dx−8
-                BIT  7, H
-                JR   Z, .csr
-                LD   C, 1
-                JR   .csd
-.csl:           LD   C, 0
-                JR   .csd
-.csr:           LD   C, 2
-.csd:           POP  DE
-                RET
 BattleSwordDir: DEFB 0
+BattleCenterDirOrder: DEFB 0, 7, 1, 6, 2, 5, 3, 4
 BattleDirAdjCol: DEFB 0, #FF, 1, 3, 5, #FF, 4, 2   ; направление → колонка BattleAdjTab {TL,TR,L,R,BL,BR}
 BattleDirSwordTab:                                 ; направление АТАКИ → меч (противоположный, ориг. маппинг)
                 DEFB CURSOR_BATTLE_BASE_INDEX + 7   ; TL → SWORD_BOTTOMRIGHT

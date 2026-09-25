@@ -65,7 +65,7 @@ COMPOSITE_TILE_CACHE_SIZE = COMPOSITE_BG_TILE_OFFSET + COMPOSITE_SLOT_COUNT * CO
 COMPOSITE_CACHE_BANKS = 2 if COMPOSITE_STATIC_TILEMAP else 1
 COMPOSITE_RAMG_CACHE_SIZE = COMPOSITE_TILE_CACHE_SIZE * COMPOSITE_CACHE_BANKS
 RAMG_OBJECT_BASE = ((COMPOSITE_RAMG_CACHE_SIZE + 0x0FFF) & ~0x0FFF) if COMPOSITE_STATIC_TILEMAP else 0x070000
-# Глобальный курсор: ПОСТОЯННАЯ зона RAM_G выше object atlas и ниже DL #0F0000.
+# Глобальный курсор: ПОСТОЯННАЯ зона RAM_G выше object atlas.
 # ВНИМАНИЕ: object atlas разросся до ~#0E3382 (objects base #079000 + 435138 байт), поэтому
 # прежняя база #0E0000 попадала ВНУТРЬ объектов → Objects_Upload затирал курсор #00-паддингом
 # (курсор был невидим всегда). Подняли выше конца объектов: #0E8000..#0ED37C (DL @ #0F0000).
@@ -73,16 +73,17 @@ RAMG_OBJECT_BASE = ((COMPOSITE_RAMG_CACHE_SIZE + 0x0FFF) & ~0x0FFF) if COMPOSITE
 CURSOR_RAMG_BASE = 0x0E8000
 CURSOR_RESIDENT_PAGE = 0xA2          # SPG-страница курсор-спрайтов (рядом с loader #A0/#A1, ≤#F0)
 # ★Walk-кадры adventure-героя (KNGT32) — в резерв RAM_G ЗА ХВОСТОМ КУРСОРА (курсор #0E8000..
-# #0F69F4 = 58KB!), НЕ в object-атлас (сдвиг ломает панель). #0F2000 БЫЛ БАГ: затирал спрайты
-# курсора (меч-курсор → мусор). Грузятся раз (HeroAnim_Upload) из SPG-страниц #AB+.
-HERO_ANIM_RAMG = 0x0F6A00
+# #0F6DE4 после добавления точного WAR_FLY), НЕ в object-атлас (сдвиг ломает панель).
+# #0F2000 БЫЛ БАГ: затирал спрайты курсора (меч-курсор → мусор). Грузятся раз
+# (HeroAnim_Upload) из SPG-страниц #AB+; #0F6E00 оставляет 28 байт за курсором.
+HERO_ANIM_RAMG = 0x0F6E00
 HERO_ANIM_PAGE = 0xAB                 # свободные SPG-страницы #AB-#AF (курсор #A2-#A5, оверлеи #A6/#A8/#AA)
 # ★UI-ассеты adventure (статический DL рамки + LOCATORS/SUNMOON/SCROLL списков и статуса) —
-# ХВОСТ RAM_G за hero-буферами (#0F6A00 + 2×frame ≈ #0F91A8). Object-атлас упирается в курсор
+# ХВОСТ RAM_G за hero-буферами (#0F6E00 + 2×frame ≈ #0F95A8). Object-атлас упирается в курсор
 # #0E8000 — новым ассетам места там нет. Грузятся при Adventure_Enter (UIAdv_Upload, SPG #BF+).
 # ВНИМАНИЕ: town-сцена стримит хвост-entry ≥#0F8000 → зона перекрывается городом;
 # Adventure_Enter обязан перезаливать (re-enter уже делает это).
-UI_ADV_RAMG = 0x0F9200
+UI_ADV_RAMG = 0x0F9600
 UI_ADV_PAGE = 0xBF                    # SPG-страницы #BF-#C0 свободны (#C4 занят composite-upload)
 OBJECT_PALETTE_SIZE = 512
 OBJECT_OPAQUE_PALETTE_SIZE = 512
@@ -1483,6 +1484,64 @@ def adventure_border_blits(border_w: int, border_h: int,
     return blits
 
 
+def generate_vertical_scrollbar_slider(
+    indices: bytes,
+    width: int,
+    height: int,
+    slider_area_length: int,
+    element_count_per_view: int,
+    total_element_count: int,
+) -> tuple[bytes, int]:
+    """Vertical branch of fheroes2::generateScrollbarSlider (ui_scrollbar.cpp).
+
+    SCROLL.ICN[4] is a fixed 8×17 thumb. OpenHMM2 turns it into a variable-height
+    9-slice: top rows 0..7, repeated middle rows 7..14, bottom rows 8..16.
+    """
+    minimum_slider_length = 15
+    start_height = 8
+    middle_y = 7
+    middle_height = 8
+
+    if width <= 0 or height <= 0 or len(indices) != width * height:
+        raise ValueError("scrollbar slider: invalid source image")
+    if slider_area_length <= 0 or element_count_per_view <= 0 or total_element_count < 0:
+        raise ValueError("scrollbar slider: invalid list geometry")
+    if slider_area_length < height or middle_y + middle_height > height:
+        raise ValueError("scrollbar slider: source does not fit the slider area")
+
+    if slider_area_length * element_count_per_view == height * total_element_count:
+        return indices, height
+
+    middle_length = slider_area_length * element_count_per_view // max(element_count_per_view, total_element_count) - height
+    output_height = max(minimum_slider_length, height + middle_length, start_height * 2)
+    output = bytearray(width * output_height)
+
+    def copy_rows(source_y: int, target_y: int, row_count: int) -> None:
+        source_offset = source_y * width
+        target_offset = target_y * width
+        byte_count = row_count * width
+        output[target_offset:target_offset + byte_count] = indices[source_offset:source_offset + byte_count]
+
+    copy_rows(0, 0, start_height)
+
+    if middle_length < 0:
+        copy_height = output_height - start_height
+        copy_rows(height - copy_height, start_height, copy_height)
+        return bytes(output), output_height
+
+    target_y = start_height
+    middle_chunk_count, leftover = divmod(middle_length, middle_height)
+    for _ in range(middle_chunk_count):
+        copy_rows(middle_y, target_y, middle_height)
+        target_y += middle_height
+    if leftover:
+        copy_rows(middle_y, target_y, leftover)
+        target_y += leftover
+
+    copy_rows(start_height, target_y, height - start_height)
+    return bytes(output), output_height
+
+
 def compose_icons_column(border_raw: bytes, border_w: int, agg_data: bytes, entries) -> bytes:
     """Вирт-колонка списка 72×128 (IconsBar::redrawBackground + СТАТИКА interface_icons.cpp):
     фоновые полосы ADVBORD + БЕЙК пустых ячеек LOCATORS[1+i%8] и скроллбара SCROLL в ПИКСЕЛИ.
@@ -1513,8 +1572,10 @@ def compose_icons_column(border_raw: bytes, border_w: int, agg_data: bytes, entr
     sh = [h for h, _ in scroll_icn[:5]]
     bake(sc[0], sh[0]["w"], sh[0]["h"], 57, 1)     # up @ (px+57, py+1)
     bake(sc[2], sh[2]["w"], sh[2]["h"], 57, 113)   # down @ (px+57, py+113)
-    for seg in range(5):                           # слайдер заполняет зону (items ≤ слотов)
-        bake(sc[4], sh[4]["w"], sh[4]["h"], 60, 19 + seg * 18)
+    # OpenHMM2 IconsBar: 4 visible items, current project state = 1 hero / 1 castle.
+    # Range is zero, therefore the generated thumb fills the complete 90px area.
+    slider, slider_h = generate_vertical_scrollbar_slider(sc[4], sh[4]["w"], sh[4]["h"], 4 * 32 - 38, 4, 1)
+    bake(slider, sh[4]["w"], slider_h, 60, 19)
     return bytes(virt)
 
 
@@ -1770,14 +1831,22 @@ def append_cursor_sprites(agg_data: bytes, entries, palette):
     # ПОЛНЫЙ faithful-набор GetBattleCursor: NONE=0, MOVE=1, ARROW=3, INFO=5, POINTER=6 (вне поля/панель)
     # + 6 направленных МЕЧЕЙ (SWORD_TOPRIGHT=7, RIGHT=8, BOTTOMRIGHT=9, BOTTOMLEFT=0xA, LEFT=0xB,
     # TOPLEFT=0xC; TOP/BOTTOM только для wide-юнитов — не грузим). Порядок фиксирован для ASM
-    # (CURSOR_BATTLE_BASE_INDEX + 0..10). Базовый индекс = len здесь (до scroll → их индекс цел).
+    # (CURSOR_BATTLE_BASE_INDEX + 0..10). WAR_FLY=2 добавлен хвостом (+11), чтобы не
+    # перенумеровывать мечи. Базовый индекс = len здесь (до scroll → их индекс цел).
     bcur = read_icn(agg_entry(agg_data, entries, "CMSECO.ICN"))
-    for cf in (0, 1, 3, 5, 6, 7, 8, 9, 0xA, 0xB, 0xC):
+    battle_cursor_source_base = None
+    for cf in (0, 1, 3, 5, 6, 7, 8, 9, 0xA, 0xB, 0xC, 2):
         bh, be = bcur[cf]
         braw = decode_icn_sprite(bh, be, palette)
         bsp = {"w": bh["w"], "h": bh["h"], "x": bh.get("ox", 0), "y": bh.get("oy", 0)}
         box, boy = cursor_default_draw_offset(bsp)       # центрирующий hotspot (вместо top-left 0,0)
-        cursor_sprites.append(append_argb4_sprite(payload, braw, bh["w"], bh["h"], box, boy, "CMSECO.ICN", cf, base=CURSOR_RAMG_BASE))
+        packed = append_argb4_sprite(payload, braw, bh["w"], bh["h"], box, boy, "CMSECO.ICN", cf, base=CURSOR_RAMG_BASE)
+        if battle_cursor_source_base is None:
+            battle_cursor_source_base = packed["addr"]
+        # HMM2BATL.PAK перезаписывает глобальную RAM_G-зону курсора. В бою
+        # таблица указывает на буквальную battle-local копию из battle_pack.py.
+        packed["battle_ramg_offset"] = packed["addr"] - battle_cursor_source_base
+        cursor_sprites.append(packed)
 
     # Scroll-курсоры краёв карты (ADVMCO кадры 0x20..0x27, порядок по enum fheroes2
     # Cursor::SCROLL_*): TOP, TOPRIGHT, RIGHT, BOTTOMRIGHT, BOTTOM, BOTTOMLEFT, LEFT,
@@ -2367,10 +2436,10 @@ def write_runtime_map_inc(path: Path, width: int, height: int, tiles, terrain_re
                 "",
                 "CompositeTiles_UploadForScroll:",
                 "                CALL CompositeBank_SelectNext",
-                "                JP   CompositeTiles_UploadFull",
+                "                JR   CompositeTiles_UploadFull",
                 "                LD   A, (RuntimeLastOriginX)",
                 "                CP   #FF",
-                "                JP   Z, CompositeTiles_UploadFull",
+                "                JR   Z, CompositeTiles_UploadFull",
                 "                LD   A, (ViewportOriginY)",
                 "                LD   B, A",
                 "                LD   A, (RuntimeLastOriginY)",
@@ -2383,20 +2452,20 @@ def write_runtime_map_inc(path: Path, width: int, height: int, tiles, terrain_re
                 "                RET  Z",
                 "                INC  A",
                 "                CP   B",
-                "                JP   Z, CompositeTiles_UploadRight",
+                "                JR   Z, CompositeTiles_UploadRight",
                 "                LD   A, (ViewportOriginX)",
                 "                INC  A",
                 "                LD   B, A",
                 "                LD   A, (RuntimeLastOriginX)",
                 "                CP   B",
                 "                JP   Z, CompositeTiles_UploadLeft",
-                "                JP   CompositeTiles_UploadFull",
+                "                JR   CompositeTiles_UploadFull",
                 "CompositeUpload_CheckY:",
                 "                LD   A, (ViewportOriginX)",
                 "                LD   B, A",
                 "                LD   A, (RuntimeLastOriginX)",
                 "                CP   B",
-                "                JP   NZ, CompositeTiles_UploadFull",
+                "                JR   NZ, CompositeTiles_UploadFull",
                 "                LD   A, (ViewportOriginY)",
                 "                LD   B, A",
                 "                LD   A, (RuntimeLastOriginY)",
@@ -2409,7 +2478,7 @@ def write_runtime_map_inc(path: Path, width: int, height: int, tiles, terrain_re
                 "                LD   A, (RuntimeLastOriginY)",
                 "                CP   B",
                 "                JP   Z, CompositeTiles_UploadUp",
-                "                JP   CompositeTiles_UploadFull",
+                "                JR   CompositeTiles_UploadFull",
                 "",
                 "CompositeTiles_UploadFull:",
                 "                CALL CompositeUpload_UploadPalette",
@@ -2758,7 +2827,8 @@ def write_objects_inc(path: Path, object_chunks, object_size: int, hero_sprite, 
         f"CURSOR_HEROES_INDEX    EQU {CURSOR_MOVE_BASE_INDEX + 24}",   # на своём герое
         f"CURSOR_CASTLE_INDEX    EQU {CURSOR_MOVE_BASE_INDEX + 25}",   # на своём замке
         f"CURSOR_SCROLL_BASE_INDEX EQU {len(cursor_sprites) - 8}",
-        f"CURSOR_BATTLE_BASE_INDEX EQU {len(cursor_sprites) - 19}",  # боевые: NONE/MOVE/ARROW/INFO/POINTER/6×SWORD (11) до 8 скроллов",
+        f"CURSOR_BATTLE_BASE_INDEX EQU {len(cursor_sprites) - 20}",  # 12 боевых (11 legacy + WAR_FLY) до 8 скроллов
+        f"CURSOR_BATTLE_FLY_INDEX EQU {len(cursor_sprites) - 9}",    # base+11 = CMSECO[2], мечи не перенумерованы
         "CURSOR_TABLE_ENTRY_SIZE EQU 12",
         f"UI_BORDER_W             EQU {ui_sprites['border_w']}",
         f"UI_BORDER_H             EQU {ui_sprites['border_h']}",
@@ -2795,11 +2865,20 @@ def write_objects_inc(path: Path, object_chunks, object_size: int, hero_sprite, 
     ]
     lines.append("CursorSpriteTable:")
     for sprite in cursor_sprites:
-        lines.append(
-            f"                DEFB #{(sprite['addr'] >> 16) & 0xFF:02X}, "
-            f"#{sprite['addr'] & 0xFF:02X}, #{(sprite['addr'] >> 8) & 0xFF:02X}, "
-            f"{sprite['h']}, {sprite['stride']}, {sprite['scaled_w']}, {sprite['scaled_h']}, 0"
-        )
+        battle_offset = sprite.get("battle_ramg_offset")
+        if battle_offset is None:
+            lines.append(
+                f"                DEFB #{(sprite['addr'] >> 16) & 0xFF:02X}, "
+                f"#{sprite['addr'] & 0xFF:02X}, #{(sprite['addr'] >> 8) & 0xFF:02X}, "
+                f"{sprite['h']}, {sprite['stride']}, {sprite['scaled_w']}, {sprite['scaled_h']}, 0"
+            )
+        else:
+            local_addr = f"(BATTLE_CURSOR_RAMG_BASE + {battle_offset})"
+            lines.append(
+                f"                DEFB ({local_addr} >> 16) & #FF, {local_addr} & #FF, "
+                f"({local_addr} >> 8) & #FF, {sprite['h']}, {sprite['stride']}, "
+                f"{sprite['scaled_w']}, {sprite['scaled_h']}, 0"
+            )
         lines.append(f"                DEFW #{sprite['draw_ox'] & 0xFFFF:04X}")
         lines.append(f"                DEFW #{sprite['draw_oy'] & 0xFFFF:04X}")
     lines.append("")

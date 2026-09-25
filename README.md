@@ -4,8 +4,11 @@
 VDAC2/FT812. Проект использует Z80-ядро, страничную упаковку SPG, потоковую
 загрузку сцен из PAK-файлов и build-time конвертацию оригинальных ресурсов HMM2.
 
-Текущая опорная версия: [v020 от 2026-07-16](Pre-releases/v020-2026-07-16-adventure-ui-battle-ai-reference/REFERENCE.md).
-Она соответствует успешно собранному проекту с исходниками, Build, Docs и Music.
+Текущая опорная версия: [v022 от 2026-09-25](Pre-releases/v022-2026-09-25-fat32-real-hardware-reference/REFERENCE.md).
+Она включает самостоятельный FAT32 Driver и готовый комплект
+[Build/SD/Games/HMM2](Pre-releases/v022-2026-09-25-fat32-real-hardware-reference/Build/SD/Games/HMM2).
+Пользователь подтвердил запуск этой сборки на реальной ZX Evolution после
+замены загрузчика, устранившей белый экран при запуске.
 
 ## Реализовано
 
@@ -32,6 +35,9 @@ VDAC2/FT812. Проект использует Z80-ядро, страничну�
   воспроизводится аппаратным SAM2695 MIDI-синтезатором ZX Evolution.
 - Сцены и данные загружаются с SD из `HMM2MENU.PAK`, `HMM2TOWN.PAK`,
   `HMM2BATL.PAK`, `HMM2HISC.PAK`, `HMM2MAP.PAK` и `HMM2SCN.PAK`.
+- Самостоятельный FAT32 Driver инициализирует SDHC/SDSC/MMC и читает PAK
+  независимо от предварительной инициализации карты Commander. Код и рабочая
+  память занимают страницы `#92/#93`; подробности — [FAT32_LOADER.md](Docs/FAT32_LOADER.md).
 
 Проект продолжает развиваться в сторону более полного соответствия оригинальной
 HMM2/OpenHMM2. Это уже не стартовый каркас: основные игровые экраны и сквозной
@@ -57,15 +63,47 @@ SPG/PAK-файлы и проверяет лимиты RAM_G, RAM_DL и FT812 dis
 Build/hmm2_vdac2.spg
 ```
 
-В v020 проверено:
+Для локального Unreal используйте канонический запуск:
+
+```bat
+run_unreal_current.cmd
+```
+
+Он сначала собирает проект, синхронизирует standalone SPG и все PAK-файлы в
+`Desktop\unreal_x64\wc.img`, перечитывает их с проверкой SHA-256 и только затем
+запускает один обычный видимый Unreal. Это существенно для боя: код battle
+overlay загружается из `HMM2SCN.PAK`, поэтому одного свежего SPG недостаточно.
+
+Запускать его следует только когда уже готов конкретный runtime proof и можно
+сразу начать работу. Допустим ровно один видимый foreground-экземпляр: никогда
+не запускать Unreal hidden/background, не оставлять его idle и не держать
+несколько экземпляров. После proof эмулятор сразу закрывается. Бой проверяется
+вручную по одному ходу, без Auto, если пользователь прямо не попросил Auto.
+
+Короткий набор профильных регрессий:
+
+```bat
+python Source\Tools\battle_hang_sim.py
+python Source\Tools\test_battle_reference.py
+python Source\Tools\test_adventure_scrollbar.py
+```
+
+`battle_hang_sim.py` — конечный анализатор известного зависания связанного
+лучника, а не Z80-эмулятор и не замена видимому runtime proof в Unreal.
+
+В v022 проверено:
 
 ```text
 sjasmplus: 0 errors, 0 warnings
-Core split: p05=12288 bytes, p06=12210 bytes
+Core split: p05=12288 bytes, p06=12272 bytes
 RAM_DL max frame=7892/8192
 RAM_G calculator: OK
 SPG build: OK
 FT812/RAM_G/DL verify: OK
+FAT32 Driver: 20 tests OK
+Loader: SDHC/SDSC v1/v2/MMC, MBR/LBA0, fragmentation/seek/EOF/errors OK
+Unreal + WC 1.11i: menu and adventure map OK
+ZX Evolution: startup confirmed by user
 ```
 
 Оригинальные игровые ресурсы не распространяются в репозитории. Для локальной
@@ -90,7 +128,7 @@ Pre-releases/     опорные версии проекта с исходник
 
 - [PROJECT_MEMORY.md](PROJECT_MEMORY.md) — накопленная память проекта,
   архитектурные решения, аппаратные ограничения и подтверждённые milestones.
-- [REFERENCE.md](REFERENCE.md) — состояние текущей опорной версии v020.
+- [REFERENCE.md](REFERENCE.md) — состояние текущей опорной версии v022.
 
 Целевая платформа проекта — только VDAC2/FT812. ZX bitmap/border fallback не
 используется.

@@ -1,0 +1,14 @@
+HMM2_BATTLE_SCENARIO 1
+
+# OpenHMM2 inputs are explicit. The Z80 adapter receives the exact initial
+# snapshot produced by C, so placement and canonical unit keys cannot drift.
+seed 0x0000000000001DA5
+stream 0xDA3E39CB94B95BDB
+map_seed 0x434F5245
+terrain 0x0080
+max_rounds 128
+
+stack attacker 0 1 40
+stack attacker 1 2 4
+stack defender 0 21 15
+stack defender 1 22 8

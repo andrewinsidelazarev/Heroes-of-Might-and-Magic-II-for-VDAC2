@@ -1,0 +1,14 @@
+HMM2_BATTLE_SCENARIO 1
+
+# Explicit PCG32 state: the proof run must be reproducible byte for byte.
+seed 0x0000000000005EED
+stream 0xDA3E39CB94B95BDB
+map_seed 0x4D415031
+terrain 0x0080
+max_rounds 128
+
+# A mixed battle, not a special-case expected-answer test.
+stack attacker 0 2 24
+stack attacker 2 4 18
+stack defender 0 13 30
+stack defender 2 16 10

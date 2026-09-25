@@ -1,0 +1,6 @@
+# OpenHMM2 canonical monster id -> current Z80 internal roster type.
+# This is an identity/capability map, not monster logic.
+1 0
+2 1
+21 2
+22 3

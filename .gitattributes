@@ -1,0 +1,3 @@
+# Контрольные суммы опорного снимка и исходников FAT32 относятся к точным байтам.
+Source/ThirdParty/FAT32/** -text
+Pre-releases/v022-2026-09-25-fat32-real-hardware-reference/** -text

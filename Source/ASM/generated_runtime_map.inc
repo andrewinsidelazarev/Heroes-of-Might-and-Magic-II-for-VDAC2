@@ -2295,10 +2295,10 @@ CompositeUpload_AddBankOffset:
 
 CompositeTiles_UploadForScroll:
                 CALL CompositeBank_SelectNext
-                JP   CompositeTiles_UploadFull
+                JR   CompositeTiles_UploadFull
                 LD   A, (RuntimeLastOriginX)
                 CP   #FF
-                JP   Z, CompositeTiles_UploadFull
+                JR   Z, CompositeTiles_UploadFull
                 LD   A, (ViewportOriginY)
                 LD   B, A
                 LD   A, (RuntimeLastOriginY)
@@ -2311,20 +2311,20 @@ CompositeTiles_UploadForScroll:
                 RET  Z
                 INC  A
                 CP   B
-                JP   Z, CompositeTiles_UploadRight
+                JR   Z, CompositeTiles_UploadRight
                 LD   A, (ViewportOriginX)
                 INC  A
                 LD   B, A
                 LD   A, (RuntimeLastOriginX)
                 CP   B
                 JP   Z, CompositeTiles_UploadLeft
-                JP   CompositeTiles_UploadFull
+                JR   CompositeTiles_UploadFull
 CompositeUpload_CheckY:
                 LD   A, (ViewportOriginX)
                 LD   B, A
                 LD   A, (RuntimeLastOriginX)
                 CP   B
-                JP   NZ, CompositeTiles_UploadFull
+                JR   NZ, CompositeTiles_UploadFull
                 LD   A, (ViewportOriginY)
                 LD   B, A
                 LD   A, (RuntimeLastOriginY)
@@ -2337,7 +2337,7 @@ CompositeUpload_CheckY:
                 LD   A, (RuntimeLastOriginY)
                 CP   B
                 JP   Z, CompositeTiles_UploadUp
-                JP   CompositeTiles_UploadFull
+                JR   CompositeTiles_UploadFull
 
 CompositeTiles_UploadFull:
                 CALL CompositeUpload_UploadPalette

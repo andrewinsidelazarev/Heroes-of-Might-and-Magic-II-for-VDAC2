@@ -196,19 +196,24 @@ class TSConfigMemory:
 class SDCardModel:
     """SPI SD-карта в SPI-режиме (Z-Controller TS-Conf). На железе SD и FT812 висят на
     одной SPI-шине (порт #57 = данные), различаются CS через порт #77 (SPI_CTRL):
-    0x01 = выбрать SD, 0x07 = выбрать FT812, 0x03 = deselect. Эмулирует CMD17
-    (single-block read) поверх backing-образа: ответ R1=00 → токен #FE → 512 байт
-    сектора → 2 байта CRC. Прочее CMD → только R1=00. byte addressing (arg = LBA*512),
-    как делает sd_zc.asm под Unreal.
+    0x01 = выбрать SD, 0x07 = выбрать FT812, 0x03 = deselect. Поддерживает
+    CMD0/8/55/41/1/58/16 и CMD17; адресация зависит от kind (SDHC/SDSC/MMC),
+    а не от разметки образа. IN и OUT тактируют SPI с задержкой одного байта,
+    как Z-Controller в Unreal. Запись моделировать здесь не требуется.
     """
 
-    def __init__(self, image=b"") -> None:
+    def __init__(self, image=b"", kind="sdsc") -> None:
         # image — любой sliceable (bytes/bytearray/mmap): mmap даёт ленивый доступ к
         # секторам без загрузки всего образа (wc.img = 100МБ) в память.
         self.image = image
         self.cmd: list[int] = []
         self.resp: list[int] = []     # FIFO байтов ответа на чтение через #57
         self.reads = 0
+        self.kind = kind
+        self.idle = False          # прежний loader мог наследовать карту от WC
+        self.latched = 0xFF        # ZC возвращает результат предыдущего SPI-обмена
+        self.commands = []
+        self.fail_lba = None
 
     def select(self) -> None:
         self.cmd = []                 # CS low: ждём новую команду
@@ -218,6 +223,7 @@ class SDCardModel:
         self.resp = []                # CS high: ответ должен быть исчерпан
 
     def spi_out(self, value: int) -> None:
+        self.latched = self.resp.pop(0) if self.resp else 0xFF
         value &= 0xFF
         if not self.cmd:
             # начало команды: bit7=0, bit6=1 (0x40..0x7F). 0xFF/clock — игнор.
@@ -232,8 +238,27 @@ class SDCardModel:
     def _exec(self, c: list[int]) -> None:
         cmd = c[0] & 0x3F
         arg = (c[1] << 24) | (c[2] << 16) | (c[3] << 8) | c[4]
-        if cmd == 17:                 # CMD17 single-block read; byte addressing
-            lba = arg // 512
+        self.commands.append((cmd, arg))
+        if cmd == 0:
+            self.idle = True
+            self.resp = [1]
+        elif cmd == 8:
+            self.resp = [1, 0, 0, 1, 0xAA] if self.kind in ('sdhc', 'sdsc_v2') else [5]
+        elif cmd == 55:
+            self.resp = [5 if self.kind == 'mmc' else int(self.idle)]
+        elif cmd in (1, 41):
+            self.idle = False
+            self.resp = [0]
+        elif cmd == 58:
+            self.resp = [0, 0xC0 if self.kind == 'sdhc' else 0x80, 0xFF, 0x80, 0]
+        elif cmd == 16:
+            self.resp = [0 if arg == 512 else 0x40]
+        elif cmd == 17:
+            lba = arg if self.kind == 'sdhc' else arg // 512
+            self.reads += 1
+            if self.idle or (self.kind != 'sdhc' and arg % 512) or lba == self.fail_lba:
+                self.resp = [0x20]
+                return
             off = lba * 512
             sec = bytes(self.image[off:off + 512])
             if len(sec) < 512:
@@ -243,9 +268,9 @@ class SDCardModel:
             self.resp = [0x00]        # R1=ok для CMD0/прочих
 
     def spi_in(self) -> int:
-        if self.resp:
-            return self.resp.pop(0)
-        return 0xFF                   # idle/ready
+        value = self.latched
+        self.spi_out(0xFF)
+        return value
 
 
 class TSConfFT812Machine:

@@ -84,6 +84,8 @@ if not exist "%SPGBLD%" (
 )
 
 echo === sjasmplus ===
+python Source\Tools\build_fat32.py
+if errorlevel 1 goto :err
 "%SJASMPLUS%" Source\ASM\main.asm --syntax=ab --lst=Build\hmm2.lst --sym=Build\hmm2.sym
 if errorlevel 1 goto :err
 

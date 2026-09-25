@@ -70,9 +70,6 @@ Input_Init:
                 LD   BC, #DFF7 : LD A, #F0 : OUT (C), A
                 LD   BC, #BFF7 : LD A, #02 : OUT (C), A    ; PS/2 ON
                 CALL Input_DiscardPS2Fifo
-                CALL Input_ClearState
-                RET
-
 Input_ClearState:
                 XOR  A
                 LD   (InputState), A
@@ -156,8 +153,7 @@ Input_SetKey:
                 LD   HL, Input_KA     : CP INP_SC_A     : JR Z, .sk
                 LD   HL, Input_KO     : CP INP_SC_O     : JR Z, .sk
                 LD   HL, Input_KP     : CP INP_SC_P     : JR Z, .sk
-                LD   HL, Input_KE     : CP INP_SC_E     : JR Z, .sk
-                JR   .eat_ext                              ; неотслеживаемый код (съесть E0-флаг)
+                LD   HL, Input_KE     : CP INP_SC_E     : JR NZ, .eat_ext ; неотслеживаемый код
 .sk:            LD   (HL), D
 .eat_ext:       XOR  A : LD (Input_PS2Ext), A              ; реальный код съедает E0-префикс
                 RET
@@ -264,7 +260,7 @@ Input_MouseRMB: LD   A, (Input_KAlt)
 ; ----------------------------------------------------------------------------
 Input_Poll:
                 CALL Input_Poll_Build
-                JP   Input_VirtualCursor         ; стрелки/Kempston двигают ГЛОБАЛЬНУЮ мышь (все сцены)
+                JR   Input_VirtualCursor         ; стрелки/Kempston двигают ГЛОБАЛЬНУЮ мышь (все сцены)
 Input_Poll_Build:
                 CALL Input_Scan
                 XOR  A

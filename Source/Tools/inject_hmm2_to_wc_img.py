@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import struct
@@ -353,26 +354,62 @@ def prepare_host_package(root: Path) -> list[Path]:
         (root / "Build" / "HMM2HISC.PAK", package_dir / "HMM2HISC.PAK"),
         (root / "Build" / "HMM2SCN.PAK", package_dir / "HMM2SCN.PAK"),
     ]
+    copied: list[Path] = []
     for src, dst in files:
         if src.exists():
             shutil.copy2(src, dst)
+            copied.append(dst)
+        elif dst.exists():
+            # Никогда не подмешивать в новый образ остаток отсутствующего Build-файла.
+            dst.unlink()
     (package_dir / "README.TXT").write_text(
         "Open HMM2 VDAC2\n"
         "Folder for ZX Evolution / Wild Commander delivery.\n"
         "Run HMM2_VD2.SPG.\n",
         encoding="ascii",
     )
-    return sorted(dst for _, dst in files if dst.exists()) + [package_dir / "README.TXT"]
+    return sorted(copied) + [package_dir / "README.TXT"]
+
+
+def read_package_file(image: Fat32Image, name: str) -> bytes:
+    games = image.find_entry(image.root_cluster, "Games")
+    if games is None or not (games["attr"] & ATTR_DIRECTORY):
+        raise RuntimeError("missing /Games in written image")
+    hmm2 = image.find_entry(games["cluster"], HMM2_FOLDER)
+    if hmm2 is None or not (hmm2["attr"] & ATTR_DIRECTORY):
+        raise RuntimeError(f"missing /Games/{HMM2_FOLDER} in written image")
+    entry = image.find_entry(hmm2["cluster"], name)
+    if entry is None or (entry["attr"] & ATTR_DIRECTORY):
+        raise RuntimeError(f"missing /Games/{HMM2_FOLDER}/{name} in written image")
+    return image.read_chain(entry["cluster"])[: entry["size"]]
+
+
+def verify_written_package(image_path: Path, package_files: list[Path]) -> None:
+    """Read every deployed byte back from FAT32; stale SCN code must be impossible."""
+
+    written = Fat32Image(image_path)
+    for file in package_files:
+        expected = file.read_bytes()
+        actual = read_package_file(written, file.name)
+        if actual != expected:
+            raise RuntimeError(
+                f"read-back mismatch: /Games/{HMM2_FOLDER}/{file.name}"
+            )
+        digest = hashlib.sha256(actual).hexdigest().upper()
+        print(f"  VERIFIED {file.name} {len(actual)} sha256={digest}")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=(
-            "Update Zuma files inside an existing FAT32 wc.img in-place. "
+            "Update HMM2 files inside an existing FAT32 wc.img in-place. "
             "This tool must never copy or replace the whole disk image."
         )
     )
-    ap.add_argument("--base-img", default=r"\\tsclient\D\Работа.Андрей\unreal_x64 - HMM2\wc.img")
+    ap.add_argument(
+        "--base-img",
+        default=str(Path.home() / "Desktop" / "unreal_x64" / "wc.img"),
+    )
     ap.add_argument("--out-img", default=None)
     args = ap.parse_args()
 
@@ -397,6 +434,7 @@ def main() -> int:
     for file in package_files:
         image.write_file(hmm2, file.name, file)
     image.save()
+    verify_written_package(out_img, package_files)
 
     print(f"image: {out_img} (in-place)")
     print(f"folder: /Games/{HMM2_FOLDER}/")

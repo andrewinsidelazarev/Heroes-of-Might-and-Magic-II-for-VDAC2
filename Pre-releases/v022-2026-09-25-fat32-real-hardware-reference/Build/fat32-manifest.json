@@ -1,0 +1,38 @@
+{
+  "size": 15979,
+  "sha256": "86af2dc79be7e0d250a6bdb934f69e23015567f34b1af177a5369c7d7fe15771",
+  "api_base": 16384,
+  "api_version": 1,
+  "command_count": 128,
+  "reserved_first": 78,
+  "code_limit": 32768,
+  "code_free_bytes": 405,
+  "artifacts": {
+    "fat32.bin": {
+      "size": 15979,
+      "sha256": "86af2dc79be7e0d250a6bdb934f69e23015567f34b1af177a5369c7d7fe15771"
+    },
+    "fat32-work.bin": {
+      "size": 16384,
+      "sha256": "6d9b14b6575a24096efbe510d05395ab2ab9a8715c4ccbcabfe491da3d11f8dc"
+    },
+    "port_sdzc.bin": {
+      "size": 577,
+      "sha256": "2aa1cee3f7cee7c5ec0071799493779bf2947c6fbbaf934793f6836a8c45fb69"
+    }
+  },
+  "sources": {
+    "build.py": "f07a56369313eb2e858cff523322d354f6936aedc48a241f871535ec893003ef",
+    "include/fat32.inc": "d5e47546237780f8926d2456f54a93d9ab701400981cc70145acff64d2e2b56c",
+    "include/filex.inc": "bfd48fb51e165d91c9ea62b17f3b8f59230c1e9a338413bba2641535c9f8aa90",
+    "ports/sdzc.asm": "a8f8e70c0ef3bb93cc6252c8daef89a1e2efc82bea6e7f9fad4c4770567c0d59",
+    "src/block_io.asm": "2e19c9393794dc0b68af6f55f19a3f2ddb82a1fadd14be5d00c21411700016c6",
+    "src/core32.asm": "cd984ce8ee6507bdf21e055aa81e0b38c4c47c66378bf8bb87fbe2c99a66d423",
+    "src/extension.asm": "530fefacc3190dee3bf548a49db5e32a1b4164060c61dc0217591a29f5b5ad3f",
+    "src/extension_ids.inc": "9e3c07649192c22befcc0ed190a3482a0a9a6c032053b567644431eb9d700964",
+    "src/filex.asm": "772e361f4e16dbf98e298432f437973911a8fd4ac5b51bc19fef22d4423ef233",
+    "src/main.asm": "2c1dcba03145a8f27e5c006291b669651547acc280f20ec594351023ae080ff5",
+    "src/public.asm": "6a83d76764007172c3dbff5bc49c1d08acc35b9d33187a74209e1910c2d3c524",
+    "src/state.inc": "64b8ecffa8a4fc9b36106bc47c6ca3d5617448da33b7bed8a121ccf46d758b4e"
+  }
+}

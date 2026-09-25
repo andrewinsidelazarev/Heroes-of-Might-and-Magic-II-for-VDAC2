@@ -56,6 +56,8 @@ ArmyCnt:        DEFW 0,0,0,0,0, 0,0,0,0,0
 TOWN_PERSIST_LEN EQU $ - TownPersist
                 ASSERT TOWN_PERSIST_LEN == GSTATE_LEN
                 ASSERT BuiltRuntime + CONSTRUCT_STATUE_SLOT - TownPersist == GSTATE_OFS_STATUE
+                ASSERT ArmyType - TownPersist == GSTATE_OFS_ARMY_TYPE
+                ASSERT ArmyCnt - TownPersist == GSTATE_OFS_ARMY_CNT
 ; --- Строительство по оригиналу (Castle::BuyBuilding/CheckBuyBuilding) ---
 CurStatus:      DEFB 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
                                   ; [18] кэш статуса слота: 0=ALLOW 1=BUILT 2=REQUIRES 3=LACK
@@ -1692,31 +1694,9 @@ Town_Update:
                 LD   (TownRecruitIdx), A
                 XOR  A
                 RET
-.rec_ok:        ; найм по оригиналу: проверить казну → списать золото → DwellAvail[idx] -= count → закрыть
-                CALL Town_RecTotal                 ; HL = count × цена-за-1
-                EX   DE, HL                         ; DE = total
-                LD   HL, (KingdomGold)
-                OR   A
-                SBC  HL, DE                         ; gold - total
-                JR   C, .rec_doclose               ; не хватает золота (AllowPayment=false) → без найма
-                LD   (KingdomGold), HL              ; OddFundsResource: списать
-                CALL Town_RecAvail                 ; DE = текущее доступно
-                LD   HL, (TownRecruitCount)
-                EX   DE, HL                         ; HL=avail, DE=count
-                OR   A
-                SBC  HL, DE                         ; avail - count
-                EX   DE, HL                         ; DE = новое доступно
-                LD   A, (TownRecruitIdx)
-                ADD  A, A
-                LD   L, A
-                LD   H, 0
-                PUSH DE
-                LD   DE, DwellAvail
-                ADD  HL, DE                         ; &DwellAvail[idx]
-                POP  DE
-                LD   (HL), E
-                INC  HL
-                LD   (HL), D                         ; _dwelling[idx] -= count
+.rec_ok:        ; Найм — единая атомарная транзакция: сначала доказать, что JoinTroop
+                ; возможен и count валиден, и лишь затем менять казну/жилище/армию.
+                ; Иначе полный гарнизон раньше «съедал» золото и доступных существ.
                 ; JoinTroop в ГАРНИЗОН (слоты 0-4): тот же тип → слить; иначе первый пустой.
                 LD   A, (TownRecruitIdx)
                 INC  A                              ; тип = idx+1 (1-6)
@@ -1732,17 +1712,54 @@ Town_Update:
                 LD   HL, ArmyType
 .rec_free:      LD   A, (HL)
                 OR   A
-                JR   Z, .rec_setnew
+                JR   Z, .rec_slot
                 INC  HL
                 DJNZ .rec_free
-                JR   .rec_doclose                 ; гарнизон полон
-.rec_setnew:    LD   (HL), C                       ; ArmyType[slot] = тип
-.rec_addcnt:    LD   DE, ArmyType                  ; HL=&ArmyType[slot] → &ArmyCnt[slot]
+                JR   .rec_doclose                   ; гарнизон полон: состояние не менялось
+.rec_addcnt:
+.rec_slot:      LD   DE, ArmyType                  ; запомнить найденный slot 0-4
                 OR   A
-                SBC  HL, DE                         ; HL = slot (0-4)
-                ADD  HL, HL                         ; slot*2
-                LD   DE, ArmyCnt
-                ADD  HL, DE                         ; &ArmyCnt[slot]
+                SBC  HL, DE
+                LD   A, L
+                LD   (ArmyDstSlot), A
+
+                CALL Town_RecAvail                 ; DE = доступно
+                LD   HL, (TownRecruitCount)        ; count обязан быть 1..available
+                LD   A, H
+                OR   L
+                JR   Z, .rec_doclose
+                EX   DE, HL                         ; HL=available, DE=count
+                OR   A
+                SBC  HL, DE                         ; HL=остаток; CF = count > available
+                JR   C, .rec_doclose
+                LD   (RecTmpN), HL                 ; пока ничего не списано
+
+                CALL Town_RecTotal                 ; HL = count × цена-за-1
+                EX   DE, HL                         ; DE = total
+                LD   HL, (KingdomGold)
+                OR   A
+                SBC  HL, DE                         ; gold - total
+                JR   C, .rec_doclose               ; AllowPayment=false → без изменений
+                LD   (KingdomGold), HL              ; все проверки пройдены: commit
+
+                LD   A, (TownRecruitIdx)           ; DwellAvail[idx] = проверенный остаток
+                ADD  A, A
+                LD   L, A
+                LD   H, 0
+                LD   DE, DwellAvail
+                ADD  HL, DE
+                LD   DE, (RecTmpN)
+                LD   (HL), E
+                INC  HL
+                LD   (HL), D
+
+                LD   A, (ArmyDstSlot)              ; тип найденного/пустого слота
+                CALL Army_TypePtr
+                LD   A, (TownRecruitIdx)
+                INC  A
+                LD   (HL), A
+                LD   A, (ArmyDstSlot)
+                CALL Army_CntPtr
                 PUSH HL
                 LD   E, (HL)
                 INC  HL
@@ -1754,7 +1771,7 @@ Town_Update:
                 LD   (HL), E
                 INC  HL
                 LD   (HL), D                         ; ArmyCnt[slot] += count
-                JR   .rec_doclose
+                JP   .rec_doclose
 .rec_max:       CALL Town_RecAvail                 ; счётчик = доступно
                 LD   (TownRecruitCount), DE
                 XOR  A

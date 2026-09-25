@@ -157,7 +157,18 @@ Adventure_Enter:
                 CALL Resources_InitStart
                 CALL GState_Reset                ; новая игра → сброс снимка города в #91
                 CALL AiKingdom_Init              ; ★новая игра → казна AI-королевства Sorc (враг) = стартовое золото
-.keepstate:     XOR  A
+.army_defaults:
+                ; До первого посещения города снимка ещё нет: статус армии
+                ; должен показывать штатные Peasant×40 и Archer×4.
+                LD   HL, UI_ARMY0_COUNT
+                LD   (TownStateBuf + GSTATE_OFS_HERO0_CNT), HL
+                LD   HL, UI_ARMY1_COUNT
+                LD   (TownStateBuf + GSTATE_OFS_HERO1_CNT), HL
+                JR   .army_ready
+.keepstate:     CALL GState_Fetch                ; после города/боя взять живую армию героя
+                OR   A
+                JR   Z, .army_defaults           ; боя до первого города: безопасный дефолт
+.army_ready:    XOR  A
                 LD   (AdvReenter), A
                 CALL Resources_BuildPanelDL      ; собрать DL панели в RAM_G (по StatusState)
                 CALL SorcHero_LoadCache          ; ★кэш Sorc + разрешение исхода Sorc-боя (BattleVsSorc)
@@ -194,6 +205,14 @@ Game_Update:
                 JP   Z, HiScores_Update_Tramp
                 CP   GAME_MODE_HIGHSCORES_CAMPAIGN
                 JP   Z, HiScores_Update_Tramp
+                ; Действие бродячего монстра взводится в Hero_SelectStepIfArrived
+                ; только после достижения предшествующей клетки. Запускаем бой
+                ; на следующем обновлении, чтобы Render_Frame успел показать
+                ; полный кадр стоящего героя, как OpenHMM2 между завершённым
+                ; шагом движения и Action(nextStepIndex).
+                LD   A, (EngagedMonIdx)
+                CP   #FF
+                JP   NZ, Battle_Enter_Tramp
                 CALL Cursor_Update
                 CALL Viewport_UpdateScroll
                 CALL Hero_Update
@@ -388,8 +407,7 @@ Hero_InitPosition:
 Hero_Update:
                 CALL Hero_CommandFromFire
                 CALL Hero_PathSearchUpdate
-                CALL Hero_MoveTowardTarget
-                RET
+                JP   Hero_MoveTowardTarget
 
 Hero_CommandFromFire:
                 CALL Input_MouseLMB
@@ -407,8 +425,7 @@ Hero_CommandFromFire:
                 LD   B, A
                 LD   A, (CursorTileY)
                 LD   C, A
-                CALL Hero_SetTargetIfPassable
-                RET
+                JP   Hero_SetTargetIfPassable
 .pressed_mouse: LD   A, (HeroFireLatch)
                 OR   A
                 RET  NZ
@@ -416,17 +433,13 @@ Hero_CommandFromFire:
                 LD   (HeroFireLatch), A
                 CALL UI_GetHoveredButton
                 CP   #FF
-                JR   NZ, .do_btn
-                CALL UI_DispatchClick
-                RET
+                JR   Z, UI_DispatchClick
 .do_btn:
                 LD   (UI_ActiveButton), A
                 LD   (UI_ButtonPressed), A
-                CALL UI_ButtonClick_Index
-                RET
+                JP   UI_ButtonClick_Index
 .released:      LD   A, (HeroFireLatch)
                 OR   A
-                JR   Z, .clear_latch
 .clear_latch:   XOR  A
                 LD   (HeroFireLatch), A
                 LD   A, #FF
@@ -468,8 +481,7 @@ UI_DispatchClick:
                 OR   A
                 SBC  HL, DE
                 POP  HL
-                JR   NC, .try_buttons         ; y >= 160
-                JP   UI_MinimapNav            ; мини-карта
+                JR   C, UI_MinimapNav         ; y < 160: мини-карта
 .try_buttons:   LD   HL, (UIClickY)
                 LD   DE, UI_BUTTON_Y          ; 320
                 OR   A
@@ -480,8 +492,7 @@ UI_DispatchClick:
                 OR   A
                 SBC  HL, DE
                 POP  HL
-                JR   NC, .try_status          ; y >= 392 → возможно статус-окно
-                JP   UI_ButtonClick
+                JR   C, UI_ButtonClick        ; y < 392: сетка кнопок
 .try_status:    ; статус-окно [392..464): клик переключает вид (DATE↔FUNDS), как оригинал.
                 LD   HL, (UIClickY)
                 LD   DE, UI_STATUS_Y          ; 392
@@ -566,7 +577,7 @@ UI_ButtonClick_Index:
                 OR   A                           ; индекс 0 = Next Hero?
                 JR   Z, .next_hero
                 CP   4                           ; End Turn?
-                JP   Z, Game_EndTurn
+                JR   Z, Game_EndTurn
                 CP   1                           ; Hero Movement?
                 JR   Z, .hero_move
                 RET
@@ -645,8 +656,6 @@ Game_EndTurn:
                 LD   A, (SorcAttackPending)       ; MoveHero обнуляет каждый ход → clear не нужен
                 OR   A
                 RET  Z
-                JP   Sorc_TriggerBattle           ; Sorc дошёл до игрока → бой (общий триггер)
-
 ; Общий триггер боя против Sorc-героя (forward: Sorc→игрок в End Turn; reverse: игрок→Sorc
 ; при прибытии). Армия защиты = дефолт SKIRMISH (EngagedMonIdx=#FF → BattleUnitStateInit 2,3).
 ; BattleVsSorc=1 → battle.asm .exit пишет маркер исхода (2=победа → Sorc снят в LoadCache).
@@ -764,8 +773,7 @@ Hero_CommandTargetFromMouse:
                 XOR  A
                 LD   (HeroWalkActive), A
                 
-                CALL Hero_SetTargetIfPassable
-                RET
+                JR   Hero_SetTargetIfPassable
 
 Hero_MoveTowardTarget:
                 LD   A, (HeroWalkActive)
@@ -797,12 +805,10 @@ Hero_MoveTowardTarget:
                 CALL Hero_StepWordTowardDE
                 LD   (HeroPixelY), HL
 
-                CALL Hero_UpdateTileFromPixel
-                RET
+                JP   Hero_UpdateTileFromPixel
 
 Hero_SetTargetIfPassable:
-                CALL Hero_BuildPath
-                RET
+                JP   Hero_BuildPath
 
 Hero_SelectStepIfArrived:
                 LD   A, (HeroStepX)
@@ -836,17 +842,10 @@ Hero_SelectStepIfArrived:
                 LD   (HeroPathLen), A
                 LD   (HeroPathIndex), A
                 LD   (HeroWalkActive), A
-                ; Прибыли на КЛИКНУТУЮ цель (по оригиналу действие = шаг героя на тайл, не клик).
-                ; B=TileX, C=TileY. 1) БРОДЯЧИЙ МОНСТР (MapMonsterTab, random разрешён при
-                ; конвертации) → БОЙ с его армией; 2) гейт замка (24,13) → город.
-                CALL Hero_FindMonsterAt         ; A=индекс живого монстра на (B,C) или #FF
-                CP   #FF
-                JR   Z, .no_monster
-                LD   (EngagedMonIdx), A          ; бой с этим монстром (армия из таблицы)
-                XOR  A
-                LD   (BattleVsSorc), A            ; монстр-бой, не Sorc (маркер чистый для .exit)
-                JP   Battle_Enter_Tramp
-.no_monster:    ; ★Обратное столкновение: игрок пришёл НА тайл Sorc-героя → бой (игрок атакует).
+                ; Прибыли на КЛИКНУТУЮ цель. Бродячий монстр срабатывает
+                ; ДО входа на его тайл (OpenHMM2 isNeedStayFront), см. .need_step ниже.
+                ; Здесь остаются действия объектов, на тайл которых герой реально входит.
+                ; ★Обратное столкновение: игрок пришёл НА тайл Sorc-героя → бой (игрок атакует).
                 LD   A, (SorcHeroVisible)       ; Sorc на карте (hasHero)?
                 OR   A
                 JR   Z, .no_sorc
@@ -855,8 +854,7 @@ Hero_SelectStepIfArrived:
                 JR   NZ, .no_sorc
                 LD   A, (SorcHeroTileY)
                 CP   C
-                JR   NZ, .no_sorc
-                JP   Sorc_TriggerBattle         ; тайл совпал → бой против Sorc (общий триггер)
+                JP   Z, Sorc_TriggerBattle      ; тайл совпал → бой против Sorc (общий триггер)
 .no_sorc:       LD   A, B
                 CP   24
                 RET  NZ                         ; не колонка 24 → ничего
@@ -873,7 +871,20 @@ Hero_SelectStepIfArrived:
                 LD   A, (HeroMovePoints)        ; продвинулись на тайл → −1 MP
                 DEC  A
                 LD   (HeroMovePoints), A
-                RET
+                ; OpenHMM2 Heroes::_moveStep: бродячий монстр — isNeedStayFront.
+                ; Стоимость последнего шага уже списана, но Move2Dest на тайл
+                ; монстра не делаем: герой остаётся на predecessor и сразу входит в бой.
+                ASSERT HeroStepY == HeroStepX + 1
+                LD   HL, (HeroStepX)            ; L=next.x, H=next.y (HeroStepX/Y смежны)
+                LD   B, L
+                LD   C, H
+                CALL Hero_FindMonsterAt
+                CP   #FF
+                RET  Z                           ; обычный шаг: дальше пойдёт pixel-анимация
+                LD   (EngagedMonIdx), A
+                CALL .stop                       ; сброс target/step/path/walk; A=0
+                LD   (BattleVsSorc), A            ; монстр-бой, не Sorc
+                RET                              ; один кадр карты со стойкой; вход — следующий Game_Update
 .stop:          LD   A, (HeroTileX)            ; зафиксировать героя на текущем тайле
                 LD   (HeroTargetX), A
                 LD   (HeroStepX), A
@@ -1344,7 +1355,7 @@ Hero_TryStepCandidate:
                 CALL Map_IsTilePassable
                 POP  BC
                 RET  Z
-                JP   Hero_SetStepBC
+                JR   Hero_SetStepBC
 
 Hero_BuildPath:
                 PUSH BC
@@ -1405,8 +1416,6 @@ Hero_BuildPath:
                 LD   A, PATH_STATE_SEARCH
                 LD   (PathState), A
                 LD   A, 1
-                JP   Path_RestoreWorkPage
-
 Path_RestoreWorkPage:
                 PUSH AF
                 LD   A, (PathWorkRestorePage)
@@ -1463,8 +1472,7 @@ Cursor_Update:
                 ; Клава/Kempston двигают ГЛОБАЛЬНУЮ мышь (Input_VirtualCursor, input.asm) —
                 ; курсор карты синкается с неё ЕДИНЫМ путём: мышь и клавиатура неотличимы.
                 ; (Прежняя локальная key-ветка удалена — она дублировала бы шаг.)
-                CALL Cursor_UpdateFromMouse
-                RET
+                JP   Cursor_UpdateFromMouse
 
 Viewport_UpdateScroll:
                 if VIEWPORT_DL_PACK
@@ -1490,22 +1498,8 @@ Viewport_UpdateScroll:
 .store_left:   LD   (ViewportPixelX), HL
                 JR   .refresh
 
-.right:         LD   A, (InputState)
-                BIT  1, A
-                JR   Z, .up
-                LD   HL, (CursorPixelX)
-                LD   DE, GAME_VIEW_CURSOR_MAX_X
-                OR   A
-                SBC  HL, DE
-                JR   C, .up
-                LD   HL, (ViewportPixelX)
-                LD   DE, CURSOR_STEP_PIXELS
-                ADD  HL, DE
-                LD   DE, VIEWPORT_PIXEL_MAX_X
-                CALL Cursor_ClampHLToDE
-                LD   (ViewportPixelX), HL
-                JR   .refresh
-
+.right:         ; Вправо отдельной key-ветки нет: за картой находится панель.
+                ; Штатный mouse edge-scroll внешней рамки уже обработан выше.
 .up:            LD   A, (InputState)
                 BIT  2, A
                 JR   Z, .down
@@ -1541,7 +1535,7 @@ Viewport_UpdateScroll:
                 CALL Cursor_ClampHLToDE
                 LD   (ViewportPixelY), HL
 .refresh:       CALL Viewport_UpdateOriginFromPixel
-                CALL Cursor_UpdateTileFromPixel
+                JP   Cursor_UpdateTileFromPixel
 .done:
                 endif
                 RET
@@ -1700,7 +1694,7 @@ Cursor_UpdateTheme:
                 RET  C                            ; выставлена — приоритет над pointer/move
                 LD   A, (CursorInGameArea)
                 OR   A
-                JP   Z, .pointer
+                JR   Z, .pointer
                 ; ★ПО ОРИГИНАЛУ (GetCursorFocusHeroes, game_startgame.cpp:603): тип курсора по
                 ; тайлу под мышью: монстр/защищённый тайл → FIGHT (меч); сам герой → HEROES;
                 ; гейт замка → ACTION; корпус замка → CASTLE; иначе MOVE/POINTER (path-логика).
@@ -1761,15 +1755,11 @@ Cursor_UpdateTheme:
                 LD   A, (HeroPathLen)
                 OR   A
                 JR   Z, .pointer
-                LD   A, (CursorTileX)
-                LD   B, A
                 LD   A, (HeroTargetX)
                 CP   B
                 JR   NZ, .pointer
-                LD   A, (CursorTileY)
-                LD   B, A
                 LD   A, (HeroTargetY)
-                CP   B
+                CP   C
                 JR   NZ, .pointer
 .move:          LD   A, CURSOR_MOVE_BASE_INDEX
                 LD   (CursorSpriteIndex), A
@@ -2187,8 +2177,7 @@ Path_TryNeighbor:
                 CALL Path_CostHiAddr
                 LD   A, (PathNewCost + 1)
                 LD   (HL), A
-                CALL Path_EnqueueBC
-                RET
+                JP   Path_EnqueueBC
 
 Path_ComputePenalty:
                 LD   A, (PathFromFlags)
@@ -2372,49 +2361,49 @@ Path_Reconstruct:
                 CP   #FE
                 JR   Z, .done
                 CP   0
-                JP   Z, .parent_right_down
+                JR   Z, .parent_right_down
                 CP   1
-                JP   Z, .parent_down
+                JR   Z, .parent_down
                 CP   2
-                JP   Z, .parent_left_down
+                JR   Z, .parent_left_down
                 CP   3
-                JP   Z, .parent_left
+                JR   Z, .parent_left
                 CP   4
-                JP   Z, .parent_left_up
+                JR   Z, .parent_left_up
                 CP   5
-                JP   Z, .parent_up
+                JR   Z, .parent_up
                 CP   6
-                JP   Z, .parent_right_up
+                JR   Z, .parent_right_up
                 CP   7
-                JP   Z, .parent_right
+                JR   Z, .parent_right
 .fail:          XOR  A
                 LD   (HeroPathLen), A
                 LD   (PathFound), A
                 RET
 .parent_left:   DEC  B
-                JP   .loop
+                JR   .loop
 .parent_right:  INC  B
-                JP   .loop
+                JR   .loop
 .parent_up:     DEC  C
-                JP   .loop
+                JR   .loop
 .parent_down:   INC  C
-                JP   .loop
+                JR   .loop
 .parent_left_up:
                 DEC  B
                 DEC  C
-                JP   .loop
+                JR   .loop
 .parent_left_down:
                 DEC  B
                 INC  C
-                JP   .loop
+                JR   .loop
 .parent_right_up:
                 INC  B
                 DEC  C
-                JP   .loop
+                JR   .loop
 .parent_right_down:
                 INC  B
                 INC  C
-                JP   .loop
+                JR   .loop
 .done:          LD   A, (HeroPathLen)
                 OR   A
                 JR   Z, .same_tile

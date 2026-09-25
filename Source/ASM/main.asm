@@ -8,7 +8,11 @@
                                                   ; (реальный поток меню→New Game→Adventure_Enter), чтобы не плодить баги «промежуточного стека».
 
 EntryPoint      EQU #5000
-StackTop        EQU #BFFF
+; Основной стек физически отделён от 4К CMD/DL scratch в slot2.
+; #4300..#4655 заняты path/battle worksets; #4F00..#4FFF — SPG resident.
+MainStackBottom EQU #4700
+SpgResidentBase EQU #4F00
+StackTop        EQU SpgResidentBase - 1
 FrameCounter    EQU #4200
 InputState      EQU #4202
 GameMode        EQU #4203
@@ -82,6 +86,15 @@ GameDifficulty EQU #4256        ; сложность 0..4 (безопасная 
 GSTATE_MAGIC   EQU #A5
 GSTATE_LEN     EQU 68           ; ASSERT в town.asm сверяет с фактической длиной блока
 GSTATE_OFS_STATUE EQU 30        ; смещение BuiltRuntime[CONSTRUCT_STATUE_SLOT] в блоке (доход +250)
+; Смещения слот-модели армии внутри TownPersist/TownStateBuf.
+; Герой занимает слоты 5-9; текущий battle/status-ростер использует его первые
+; два стека (Peasant и Archer), поэтому их живые счётчики читаются отсюда.
+GSTATE_OFS_ARMY_TYPE  EQU 38
+GSTATE_OFS_ARMY_CNT   EQU 48
+GSTATE_OFS_HERO0_TYPE EQU GSTATE_OFS_ARMY_TYPE + 5
+GSTATE_OFS_HERO1_TYPE EQU GSTATE_OFS_ARMY_TYPE + 6
+GSTATE_OFS_HERO0_CNT  EQU GSTATE_OFS_ARMY_CNT + 10
+GSTATE_OFS_HERO1_CNT  EQU GSTATE_OFS_ARMY_CNT + 12
 ; --- Мультиигровость (враги): kingdom AI-игрока Sorc в #91 после блока города ---
 ; SKIRMISH: игрок Knight (index0, казна KingdomFunds резидент), Sorc = AI (index1, казна здесь в #91).
 AI_KINGDOM_OFS       EQU 1 + GSTATE_LEN           ; offset в #91 от GLOBAL_STATE_BASE (после магии+город)
@@ -133,7 +146,8 @@ CorePage        EQU #05
 ScaleTablePage  EQU #12
 PathWorkPage    EQU #13
 ActiveHeroIndex EQU #426D
-                define CMD_ADDRESS_PTR #B000    ; DL-staging буфер (frame_max #0FFC; #B000+#0FFC=#BFFC≤StackTop). Поднят под резидентные трамплины town-оверлея. Реальный DL кадра ≪4КБ, стек не достаёт.
+                define CMD_ADDRESS_PTR #B000    ; отдельный 4К DL/CMD-staging: #B000..#BFFF.
+                                                ; Стек находится в slot1 (#4700..#4EFF) и с ним не пересекается.
                 ; Сдвинут до #AA00: резидент дорос (диспетчер + menu.asm hover/pressed/фонарь +
                 ; generated_menu.inc: MenuBg_DL/кнопки×3/13 кадров фонаря/таблицы/зоны). Потолок
                 ; #B070 (+#0F90 = #B990 < #C000, не пересекает slot3). TODO: меню-DL/загрузчик в
@@ -186,16 +200,17 @@ MainLoop:
                 CALL Input_Poll
                 CALL Game_Update
                 CALL Render_Frame
-                JP   MainLoop
+                JR   MainLoop
 
                 ; --- Резидентные trampolines к PAK-loader (В SLOT1, #5xxx) ----------
-                ; Загрузчик (sd_zc+raw_pak) в overlay-странице HMM2_LOADER_PAGE (slot3).
+                ; Входы FAT32-адаптера в HMM2_LOADER_PAGE (slot3); внутри он работает
+                ; из slot2, временно отдав slot0/slot1 самостоятельному FAT32 Driver.
                 ; Trampolines: мапят overlay в slot3, переключают SP на локальный стек
-                ; загрузчика (slot1 — raw_pak ремапит slot2 и сломал бы основной стек на
+                ; загрузчика (slot1 — адаптер ремапит slot2 и сломал бы основной стек на
                 ; #BFFF), вызывают RawPak_*, восстанавливают Core. ОБЯЗАНЫ быть в slot1:
-                ; raw_pak ремапит slot2, и код трамплина в slot2 исчез бы во время вызова
+                ; адаптер ремапит slot2, и код трамплина в slot2 исчез бы во время вызова
                 ; (RET ушёл бы в мусор-страницу буфера — корень «висло до FT812»).
-Loader_Init:                                     ; sd_init (byte addressing + dummy clocks)
+Loader_Init:                                     ; полноценная SDHC/SDSC/MMC-инициализация
                 LD   (LdSavedSP), SP
                 LD   SP, LdStackTop
                 CALL Loader_MapIn
@@ -226,7 +241,6 @@ Loader_SeekSector:                               ; HL = логический с�
                 CALL Loader_MapIn
                 POP  HL
                 LD   (RawPak_LogCur), HL
-                JR   Loader_Leave
 Loader_Leave:                                    ; CF результата raw_pak сохранён
                 PUSH AF
                 LD   A, CorePage + 1
@@ -246,13 +260,27 @@ Loader_MapIn:
                 SetPage3_A
                 RET
 
-; Loader_StreamToRamGAt — как StreamToRamG, но цель задана: A=RAM_G байт2, DE=байты0-1.
-; (ПКМ-попап ArmyInfo → область финального окна; рестрим финала из payload-куска.)
+; Loader_StreamToRamGAtLive — интерактивный стрим с заданной целью:
+; A=RAM_G байт2, DE=байты0-1. Ввод НЕ сбрасывается; боевой вызывающий
+; код сразу после возврата делает полный Input_Poll.
+Loader_StreamToRamGAtLive:
+                SCF
+                JR   Loader_StreamAtStore
+; Loader_StreamToRamGAt — прежний защищённый вариант для меню/города:
+; после стрима сбрасывает накопленный за долгую загрузку ввод.
 Loader_StreamToRamGAt:
+                OR   A                             ; CF=0, старший байт RAM_G сохранён
+Loader_StreamAtStore:
                 LD   (LdStreamRamgLo), DE
                 LD   (LdStreamRamgHi), A
                 LD   (LdStreamRemain), BC
-                JR   Loader_StreamCommon
+                JR   C, Loader_StreamCommon
+Loader_StreamNormal:
+                CALL Loader_StreamCommon
+                ; Массовая загрузка сцены по-прежнему гасит накопленный ввод:
+                ; за секунды без опроса PS/2 FIFO мог переполниться.
+                CALL Input_DiscardPS2Fifo
+                JP   Input_ClearState
 ; Loader_StreamToRamG — стрим открытого файла (с текущей позиции) в RAM_G[0] чанками
 ; по 32 сектора. Вход: BC = число секторов. ДОЛЖНА быть в slot1: цикл делает
 ; SetPage2_A(buffer) под FT.WriteMem, и код в slot2 исчез бы во время ремапа.
@@ -263,16 +291,12 @@ Loader_StreamToRamG:
                 LD   (LdStreamRamgLo), HL
                 XOR  A
                 LD   (LdStreamRamgHi), A
+                JR   Loader_StreamNormal
 Loader_StreamCommon:
 .loop:          LD   BC, (LdStreamRemain)
                 LD   A, B
                 OR   C
-                JR   NZ, .chunk                  ; ещё есть данные
-                ; Стрим окончен: за секунды без Input_Scan PS/2 FIFO переполнился —
-                ; break-коды потеряны, латчи клавиш ЗАЛИПАЮТ (ловилось: AltGr=1 →
-                ; попап «по hover»). Дренаж мусора + сброс латчей.
-                CALL Input_DiscardPS2Fifo
-                JP   Input_ClearState
+                RET  Z                           ; стрим окончен
 .chunk:
                 LD   A, B                        ; chunk = min(32, remain) → B
                 OR   A
@@ -429,6 +453,7 @@ HMM2_HISCORES_PAGE EQU #AA                        ; оверлей high scores (
 HMM2_TOWN_PAGE   EQU #A6                          ; overlay-страница сцены города (town.asm, slot3)
 HMM2_MENU_PAGE   EQU #A7                          ; overlay-страница главного меню (menu.asm, slot3)
 HMM2_BATTLE_PAGE EQU #A8                          ; overlay-страница сцены боя (battle.asm, slot3)
+HMM2_RESULT_CACHE_PAGE EQU #90                    ; оверлей кэша Victory/Defeat; данные кадров — временно #20-#53
 GLOBAL_DATA_PAGE EQU #91                          ; ГЛОБАЛЬНЫЕ ДАННЫЕ (data-страница, мапится в slot3-окно):
                                                   ; ref-таблицы (статы монстров) + растущее глоб.состояние
                                                   ; (королевство/герои/замки/армии). Доступ — резидентный хелпер
@@ -516,11 +541,11 @@ Town_Enter_Tramp:
                 CALL Scene_LoadOverlay            ; стрим town.asm в #A6 из HMM2SCN.PAK
                 LD   B, HMM2_TOWN_PAGE
                 LD   HL, Town_Enter
-                JP   Scene_RunOvl
+                JR   Scene_RunOvl
 Render_Town_Tramp:
                 LD   B, HMM2_TOWN_PAGE
                 LD   HL, Render_Town
-                JP   Scene_RunOvl
+                JR   Scene_RunOvl
 Town_Update_Tramp:                                ; Town_Update вернёт A=1 если запрошен выход
                 LD   B, HMM2_TOWN_PAGE
                 LD   HL, Town_Update
@@ -540,11 +565,11 @@ Battle_Enter_Tramp:
                 CALL Scene_LoadOverlay            ; стрим battle.asm в #A8 из HMM2SCN.PAK
                 LD   B, HMM2_BATTLE_PAGE
                 LD   HL, Battle_Enter
-                JP   Scene_RunOvl
+                JR   Scene_RunOvl
 Render_Battle_Tramp:
                 LD   B, HMM2_BATTLE_PAGE
                 LD   HL, Render_Battle
-                JP   Scene_RunOvl
+                JR   Scene_RunOvl
 Battle_Update_Tramp:                              ; Battle_Update вернёт A=1 если запрошен выход
                 LD   B, HMM2_BATTLE_PAGE
                 LD   HL, Battle_Update
@@ -574,8 +599,7 @@ Scene_LoadOverlay:
                 LD   C, A
                 LD   B, SCN_OVL_SECTORS           ; 32 сектора = 16КБ = полная страница
                 LD   HL, 0
-                CALL Loader_ReadSectors          ; оверлей с SD → страница C
-                RET
+                JP   Loader_ReadSectors          ; оверлей с SD → страница C
 Scene_Skip:                                      ; A = секторов пропустить (в buffer, чанками ≤32)
 .sk:            OR   A
                 RET  Z
@@ -664,7 +688,10 @@ GData_ReadByte:
 ; --- Снимок состояния города (персистентность: оверлей города рестримится каждый вход) ---
 ; Протокол: town-код (slot3) копирует перс-блок ↔ TownStateBuf (нижняя RAM видна всегда),
 ; резидентные хелперы переносят буфер ↔ #91:GLOBAL_STATE_BASE (город при мапе #91 невидим!).
-TownStateBuf:   DEFS GSTATE_LEN
+; #4280..#42FF — стек loader только ВНУТРИ синхронного Loader_Call. TownStateBuf живёт
+; до/после него и сразу переносится в #91/оверлей, поэтому безопасно использует нижние 68Б.
+TownStateBuf    EQU #4280
+                ASSERT TownStateBuf + GSTATE_LEN <= LdStackTop
 ; Записать буфер в #91 + магия. Портит A,BC,DE,HL.
 GState_Commit:
                 GetPage3
@@ -843,9 +870,204 @@ AiKingdom_MoveHero:
                 SetPage3_A
                 RET
 
+; Cold battle math lives in resident Core: battle overlay is the tight 16K page,
+; while Core has a small permanent tail gap.  A=1 iff N1*C > N2*B (strict).
+; BattleAnlN*/BattleMulBuf* and Battle_Mul16x8 are fixed battle-overlay symbols;
+; this routine is called only while that overlay is mapped. Pортит всё.
+Battle_AnlRatioGT:
+                PUSH BC
+                LD   HL, (BattleAnlN1)
+                LD   A, C
+                CALL Battle_Mul16x8                  ; MulBuf = N1×k1 (24-bit)
+                LD   HL, BattleMulBuf
+                LD   DE, BattleMulBuf2
+                LD   BC, 3
+                LDIR                                 ; -> MulBuf2
+                POP  BC
+                LD   HL, (BattleAnlN2)
+                LD   A, B
+                CALL Battle_Mul16x8                  ; MulBuf = N2×k2
+                LD   HL, BattleMulBuf                ; N2×k2 < N1×k1 ?
+                LD   DE, BattleMulBuf2
+                JP   Battle_Cmp24LT
+
+; Cold exact damage division in resident Core: BattleMulBuf(24,LE) /= 20.
+; OUT HL=quotient capped to #FFFF. Remainder A stays <20, so RLA cannot overflow.
+Battle_DivMul24by20:
+                LD   C, 20
+                XOR  A
+                LD   B, 24
+.dm20loop:      LD   HL, (BattleMulBuf)
+                ADD  HL, HL
+                LD   (BattleMulBuf), HL
+                LD   HL, BattleMulBuf + 2
+                RL   (HL)
+                RLA
+                CP   C
+                JR   C, .dm20next
+                SUB  C
+                LD   HL, BattleMulBuf
+                INC  (HL)
+.dm20next:      DJNZ .dm20loop
+                LD   A, (BattleMulBuf + 2)
+                OR   A
+                LD   HL, (BattleMulBuf)
+                RET  Z
+                LD   HL, #FFFF
+                RET
+
+; Current 4-type roster mapping: Peasant1, Archer2, Sprite21, Dwarf22.
+; Resident because it is hot throughout the battle and the scene page is tight.
+Battle_TypeToMonId:
+                CP   2
+                JR   NC, .sorc
+                INC  A
+                RET
+.sorc:          ADD  A, 19
+                RET
+
+; A=small idx, HL=base -> HL=base+idx.
+Battle_IdxByte: ADD  A, L
+                LD   L, A
+                RET  NC
+                INC  H
+                RET
+
+; A=entry index, DE=5-byte table base -> HL=&entry[index]. Current tables have <10 entries.
+Battle_Entry5Addr:
+                LD   L, A
+                ADD  A, A
+                ADD  A, A
+                ADD  A, L
+                LD   L, A
+                LD   H, 0
+                ADD  HL, DE
+                RET
+
+; OpenHMM2 BattlePlanner no-death guard. Called only after AIControlsActive returned true.
+; OUT A=1: AI keeps the turn; A=0: exhausted auto was disabled, same side0 turn is human.
+Battle_CheckNoDeathAuto:
+                LD   A, (BattleActiveUnit)
+                CALL Battle_UnitAddr
+                INC  HL
+                INC  HL
+                LD   A, (HL)
+                OR   A
+                JR   NZ, .keep                       ; defender AI never updates this counter
+                LD   A, (BattleNoDeathLeft)
+                OR   A
+                JR   Z, .autooff                     ; zero is terminal until battle end
+                LD   A, (BattleRound)
+                LD   B, A
+                LD   A, (BattleNoDeathRound)
+                OR   A
+                JR   Z, .reset                       ; first auto side0 turn: take baseline
+                CP   B
+                JR   Z, .keep                        ; another side0 stack in the same round
+                INC  A
+                CP   B
+                JR   NZ, .reset                      ; a manual gap takes a new baseline
+                LD   A, (BattleDeathThisRound)
+                OR   A
+                JR   NZ, .reset                      ; casualty since previous side0 check
+                LD   A, (BattleNoDeathLeft)
+                DEC  A
+                JR   .store
+.reset:         LD   A, 50
+.store:         LD   (BattleNoDeathLeft), A
+                LD   A, B
+                LD   (BattleNoDeathRound), A
+                XOR  A
+                LD   (BattleDeathThisRound), A
+                LD   A, (BattleNoDeathLeft)
+                OR   A
+                JR   NZ, .keep
+.autooff:       LD   (BattleAutoMode), A
+                RET
+.keep:          LD   A, 1
+                RET
+
+; A=cell -> A=exact OpenHMM2 BFS parent. BattleReachEn содержит уникальные
+; discovery ranks, построенные Battle_BuildReachRanks в battle overlay:
+; у правильного родителя минимальный rank среди соседей. Z iff parent=origin.
+; Холодный helper резидентный: battle overlay нужна ёмкость для AI parity fixes.
+Battle_ReachParent:
+                CALL Battle_AdjAddr
+                LD   C, #FF                           ; best rank
+                LD   D, #FF                           ; best parent cell
+                LD   B, 6
+.rploop:        LD   A, (HL)
+                CP   #FF
+                JR   Z, .rpnext
+                LD   E, A
+                PUSH HL
+                LD   HL, BattleReachEn
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                POP  HL
+                OR   A
+                JR   Z, .rpnext                       ; unreachable / occupied
+                CP   C
+                JR   NC, .rpnext
+                LD   C, A
+                LD   D, E
+.rpnext:        INC  HL
+                DJNZ .rploop
+                LD   A, C
+                DEC  A                               ; Z iff best rank == origin rank 1
+                LD   A, D                            ; LD preserves flags
+                RET
+
+
+; IN A=full-path goal; BattleReach=speed-limited active flood; BattleReachEn=Open ranks.
+; OUT A=last exact Open path cell reachable this turn. Goal is known full-reachable.
+Battle_ClosestTurnCell:
+                LD   C, A
+.ctloop:        LD   A, C
+                LD   HL, BattleReach
+                CALL Battle_IdxByte
+                LD   A, (HL)
+                OR   A
+                LD   A, C                            ; LD preserves NZ
+                RET  NZ
+                CALL Battle_ReachParent
+                LD   C, A
+                JR   .ctloop
+
+; Defense BestAttackOutcome работает по full Reach и возвращает действие порта:
+; A=0 no outcome, 1 MOVE по exact Open prefix к future fromIndex, 2 immediate ATTACK.
+; IN: одноразовые MBO mask/zone уже выставлены; Reach current-turn, ReachEn ranks сохранены.
+Battle_DefFullOutcome:
+                CALL Battle_ComputeReachEx.crextend
+                LD   A, 1
+                LD   (BattleMBOFull), A
+                CALL Battle_AIMeleeBestOutcome
+                CALL Battle_ComputeReachable          ; action/path prefix снова current-turn
+                LD   A, (BattleMBOFound)
+                OR   A
+                RET  Z
+                CP   2
+                RET  Z                                ; immediate
+                LD   A, (BattleMoveDestCell)          ; future outcome.fromIndex
+                CALL Battle_ClosestTurnCell
+                LD   (BattleMoveDestCell), A
+                LD   A, 1
+                RET
+
+; A=cell -> B=row (cell/11), A=column (cell mod 11), for the 11x9 battle board.
+Battle_CellRowCol:
+                LD   B, 0
+.rcloop:        CP   11
+                JR   C, .rcdone
+                SUB  11
+                INC  B
+                JR   .rcloop
+.rcdone:        RET
+
 ; Отладочное зеркало боя для statedump (эмулятор дампит страницы 5/6; оверлей боя в slot3 не виден).
 ; Battle_Render копирует сюда состояние каждый кадр: units(20) + startCnt(8) + result(1).
-DbgBattleMirror: DEFS 29           ; statedump-зеркало боя: units(20)+startCnt(8)+result(1)
+; Во время боя town-snapshot не живёт; statedump-зеркало делит его transient-буфер.
+DbgBattleMirror EQU TownStateBuf   ; units(20)+startCnt(8)+result(1)
 ; Кэш позиции вражеского Sorc-героя в нижней RAM (видна всегда) — рендер НЕ пейджит #91.
 ; Загружается из #91 при входе adventure (SorcHero_LoadCache). Пиксель = тайл×32.
 SorcHeroPixelX:  DEFW 0
@@ -859,17 +1081,20 @@ SorcHeroTileY     EQU #41F8
 
 CoreEnd:
                 ASSERT CoreEnd <= CMD_ADDRESS_PTR
-                ASSERT CMD_ADDRESS_PTR + RUNTIME_CMD_FRAME_MAX <= StackTop
+                ASSERT CMD_ADDRESS_PTR + RUNTIME_CMD_FRAME_MAX <= #C000
+                ASSERT BATTLE_EVENT_CACHE + BATTLE_EVENT_CACHE_LEN <= MainStackBottom
+                ASSERT MainStackBottom < StackTop
+                ASSERT StackTop < SpgResidentBase
+                ASSERT SpgResidentBase < EntryPoint
                 SAVEBIN "Build/Core.bin", EntryPoint, CoreEnd - EntryPoint
 
-                ; --- Loader overlay (АКТИВНО): sd_zc + raw_pak в page #A0 @ #C000 ---
+                ; --- FAT32-адаптер: входы в page #A0 @ #C000, рабочий код @ #8000 ---
                 if 1
                 SLOT 3
                 PAGE HMM2_LOADER_PAGE
                 ORG  #C000
 LoaderOvl_Start:
-                include "sd_zc.asm"
-                include "raw_pak.asm"
+                include "fat32_pak.asm"
 LoaderOvl_End:
                 ASSERT LoaderOvl_End <= #FFFF
                 SAVEBIN "Build/loader_ovl.bin", LoaderOvl_Start, LoaderOvl_End - LoaderOvl_Start
@@ -954,4 +1179,17 @@ BattleOvl_Start:
 BattleOvl_End:
                 ASSERT BattleOvl_End <= #FFFF
                 SAVEBIN "Build/battle_ovl.bin", BattleOvl_Start, BattleOvl_End - BattleOvl_Start
+                endif
+
+                ; --- Кэш анимации результата боя: код в #90, кадры в временных
+                ;     Adventure-страницах #20-#53 (они восстанавливаются при выходе). ---
+                if 1
+                SLOT 3
+                PAGE HMM2_RESULT_CACHE_PAGE
+                ORG  #C000
+BattleResultCacheOvl_Start:
+                include "battle_result_cache.asm"
+BattleResultCacheOvl_End:
+                ASSERT BattleResultCacheOvl_End <= #FFFF
+                SAVEBIN "Build/battle_result_cache_ovl.bin", BattleResultCacheOvl_Start, BattleResultCacheOvl_End - BattleResultCacheOvl_Start
                 endif

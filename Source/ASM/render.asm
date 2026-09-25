@@ -50,8 +50,7 @@ Render_BeginFrameSync:
                 RET
 
 Render_WaitSafeDL:
-                CALL Render_BeginFrameSync
-                RET
+                JR   Render_BeginFrameSync
 
 Render_RuntimeFrameCmd:
                 if RUNTIME_TILEMAP_RENDER
@@ -161,8 +160,7 @@ Render_CmdAppend:
                 LD   HL, #0000
 .AppendSize    EQU $+1
                 LD   DE, #0000
-                CALL Render_CmdBufWrite32
-                RET
+                JR   Render_CmdBufWrite32
 
 Render_SwapFrameDMA:
                 CALL Render_BeginFrameSync
@@ -679,10 +677,6 @@ Render_HeroPathCmd:
                 ADD  HL, DE
                 LD   A, (HL)
                 LD   (RenderPathNextX), A
-                LD   A, (RenderPathIndex)
-                DEC  A
-                LD   E, A
-                LD   D, 0
                 LD   HL, HeroPathYBuf
                 ADD  HL, DE
                 LD   A, (HL)
@@ -713,11 +707,11 @@ Render_HeroPathCmd:
                 LD   (RenderPathIndex), A
                 LD   A, (RenderPathRemaining)
                 OR   A
-                JP   Z, .loop                 ; запас исчерпан — счётчик стоит на 0 (дальше тускло)
+                JR   Z, .loop                 ; запас исчерпан — счётчик стоит на 0 (дальше тускло)
                 DEC  A
                 LD   (RenderPathRemaining), A
-                JP   .loop
-.done:          JP   Render_RouteEndCmd
+                JR   .loop
+.done:          JR   Render_RouteEndCmd
 
 Render_LoadCurrentPathTile:
                 LD   A, (RenderPathIndex)
@@ -766,8 +760,7 @@ Render_RouteBeginCmd:
                 CALL Render_CmdBufWrite32
                 LD   HL, #1F00
                 LD   DE, #0001
-                CALL Render_CmdBufWrite32
-                RET
+                JP   Render_CmdBufWrite32
 
 Render_RouteEndCmd:
                 LD   HL, #2100
@@ -775,8 +768,7 @@ Render_RouteEndCmd:
                 CALL Render_CmdBufWrite32
                 LD   HL, #0B00
                 LD   DE, #0008
-                CALL Render_CmdBufWrite32
-                RET
+                JP   Render_CmdBufWrite32
 
 Render_WriteRouteSpriteCmd:
                 CALL Render_LoadRouteSprite
@@ -971,7 +963,7 @@ Render_DirectionPrevToCurrent:
                 LD   D, A
                 LD   A, (RenderPathTileY)
                 LD   E, A
-                JP   Render_DirectionFromBCToDE
+                JR   Render_DirectionFromBCToDE
 
 Render_DirectionCurrentToNext:
                 LD   A, (RenderPathTileX)
@@ -1192,9 +1184,10 @@ Runtime_UpdateTranslate:
                 ADD  HL, DE
                 LD   (RuntimeDL_TranslateY_Low), HL
                 LD   (RuntimeDL_ObjectTranslateY_Low), HL
-                CALL Runtime_WriteTranslateYHigh
-                endif
+                JP   Runtime_WriteTranslateYHigh
+                else
                 RET
+                endif
 
 Runtime_WriteTranslateXHigh:
                 if RUNTIME_TILEMAP_RENDER
@@ -1234,9 +1227,10 @@ Runtime_WriteTranslateYHigh:
 Runtime_OriginTileToVertexHL:
                 if RUNTIME_TILEMAP_RENDER
                 CALL Tile_MulA32ToHL
-                CALL Render_ScaleHL_8_5_ToVertex
-                endif
+                JP   Render_ScaleHL_8_5_ToVertex
+                else
                 RET
+                endif
 
 Runtime_NegativePixelToHL:
                 if RUNTIME_TILEMAP_RENDER
@@ -1523,15 +1517,13 @@ Render_HeroMarker:
                 else
                 LD   DE, ADVENTURE_DL_SIZE - 4
                 endif
-                CALL FT.WriteDL
-                RET
+                JP   FT.WriteDL
 
 Render_HeroMarkerCmd:
                 CALL HeroMarker_UpdateDLPosition
                 LD   HL, HERO_MARKER_DL
                 LD   BC, HERO_MARKER_DL_SIZE - 4
-                CALL Render_CmdBufCopy
-                RET
+                JP   Render_CmdBufCopy
 
 Render_Actor:
                 ifdef DYNAMIC_ACTOR_RAMG
@@ -1592,8 +1584,7 @@ Render_SorcMarkerCmd:
                 CALL HeroMarker_UpdateDLPosition_Sorc
                 LD   HL, SORC_MARKER_DL
                 LD   BC, SORC_MARKER_DL_SIZE - 4
-                CALL Render_CmdBufCopy
-                RET
+                JP   Render_CmdBufCopy
 
 Render_Cursor:
                 CALL Cursor_UpdateDLPosition
@@ -1620,15 +1611,13 @@ Render_Cursor:
                 LD   DE, ADVENTURE_DL_SIZE + HERO_MARKER_DL_SIZE - 8
                 endif
                 endif
-                CALL FT.WriteDL
-                RET
+                JP   FT.WriteDL
 
 Render_CursorCmd:
                 CALL Cursor_UpdateDLPosition
                 LD   HL, CURSOR_DL
                 LD   BC, CURSOR_DL_SIZE
-                CALL Render_CmdBufCopy
-                RET
+                JP   Render_CmdBufCopy
 
 Render_AdventureUICmd:
                 ; Рамка — DEFB-блоб через FIFO (прежний путь): большой CMD_APPEND (1.4КБ
@@ -1636,11 +1625,10 @@ Render_AdventureUICmd:
                 ; FT812 -> «рассыпались строки» на железе.
                 LD   HL, AdventureUI_DL
                 LD   BC, AdventureUI_DL_SIZE
-                CALL Render_CmdBufCopy
+                JP   Render_CmdBufCopy
                 ; Динамика списков (иконка замка + cyan-маркер) ВРЕМЕННО ВЫКЛ:
                 ; тест A бинарного поиска «рваная верхняя четверть» на реале
                 ; (подозрение: CMD_APPEND-чтение RAM_G конкурирует с лучом).
-                RET
                 if 0
                 LD   BC, UIADV_ICONSDYN_SIZE
                 LD   A, (UIADV_ICONSDYN_RAMG >> 16) & #FF
@@ -1687,8 +1675,7 @@ Render_RightPanelCmd:
 
                 LD   HL, UI_RightPanel_DL
                 LD   BC, UI_RightPanel_DL_SIZE
-                CALL Render_CmdBufCopy
-                RET
+                JP   Render_CmdBufCopy
 
 Render_AdvButtonsCmd:
                 LD   HL, UI_BtnStateInit_DL
@@ -1770,8 +1757,7 @@ Render_AdvButtonsCmd:
                 
                 LD   DE, 0
                 LD   HL, #2100                  ; FT_END
-                CALL Render_CmdBufWrite32
-                RET
+                JP   Render_CmdBufWrite32
 
 ; A = индекс состояния (0..4) → эмит FT_COLOR_RGB UI_BtnColors[A] в CMD-буфер.
 ; Затемняет disabled(3)/inactive(2/4) кнопки как в оригинале (active/pressed = белый).
@@ -1898,8 +1884,7 @@ Render_WindowShadowDL:
                 CALL Render_CmdBufWrite32
                 LD   HL, #1000
                 LD   DE, #00FF                ; COLOR_A 255
-                CALL Render_CmdBufWrite32
-                RET
+                JP   Render_CmdBufWrite32
 
 ; Глобальный курсор мыши (резидент, для ЛЮБОЙ сцены) — настоящий POINTER-спрайт
 ; (ADVMCO[0], ARGB4444) из ПОСТОЯННОЙ зоны RAM_G (#0E0000), резидентно загруженной
@@ -1973,8 +1958,7 @@ Render_MinimapRectCmd:
                 CALL .v_x0y0
                 LD   HL, #2100
                 LD   DE, #0000
-                CALL Render_CmdBufWrite32     ; END
-                RET
+                JP   Render_CmdBufWrite32     ; END
 .v_x0y0:        LD   HL, (MinimapRectX0)
                 LD   (RenderPathVertexX), HL
                 LD   HL, (MinimapRectY0)
@@ -2053,8 +2037,7 @@ Render_MinimapHeroDotCmd:
                 CALL Render_WriteVertex2FCmd
                 LD   HL, #2100
                 LD   DE, #0000
-                CALL Render_CmdBufWrite32     ; END
-                RET
+                JP   Render_CmdBufWrite32     ; END
 
 ; ================= Шрифт SMALFONT: вывод чисел спрайтами =================
 ; ПЕРЕИСПОЛЬЗУЕМЫЙ примитив (числа: ресурсы, дата, армия, цены). Спрайты цифр/
@@ -2154,7 +2137,7 @@ Render_DrawDigit:
                 ADD  HL, DE                   ; A*5
                 LD   DE, DigitTable
                 ADD  HL, DE
-                JP   Render_DrawSpriteEntry
+                JR   Render_DrawSpriteEntry
 
 ; Нарисовать 16-битное число HL пером (десятичное, без ведущих нулей).
 Render_Number16:
@@ -2195,7 +2178,7 @@ Render_Number16:
                 OR   A
                 RET  NZ
                 XOR  A
-                JP   Render_DrawDigit          ; число было 0 → нарисовать "0"
+                JR   Render_DrawDigit          ; число было 0 → нарисовать "0"
 
 ; Число значащих цифр HL → A (минимум 1). Портит NumVal/IX/HL/DE/BC.
 Num_DigitCount: LD   (NumVal), HL
@@ -2401,21 +2384,21 @@ Resources_BuildPanelDL:
                 CP   STATUS_DATE
                 JP   Z, .nums_date
                 CP   STATUS_FUNDS
-                JP   Z, .nums_funds
-                ; ARMY (дефолт): счётчики войск у правого края чанка, baseline y=432 (по drawMiniMonsters).
-                ; «40» центр≈539 (чанк Peasant правый край), «4» центр≈587 (чанк Archer). Render_Number16C центрирует.
+                JR   Z, .nums_funds
+                ; ARMY: живые счётчики первых двух стеков героя из TownStateBuf,
+                ; который Adventure_Enter обновляет из единого снимка #91.
                 LD   HL, 432
                 CALL Render_ScaleHL_8_5_ToVertex
                 LD   (ResPenY), HL
                 LD   HL, 538
                 CALL Render_ScaleHL_8_5_ToVertex
                 LD   (ResPenX), HL
-                LD   HL, UI_ARMY0_COUNT
+                LD   HL, (TownStateBuf + GSTATE_OFS_HERO0_CNT)
                 CALL Render_Number16C
                 LD   HL, 587
                 CALL Render_ScaleHL_8_5_ToVertex
                 LD   (ResPenX), HL
-                LD   HL, UI_ARMY1_COUNT
+                LD   HL, (TownStateBuf + GSTATE_OFS_HERO1_CNT)
                 CALL Render_Number16C
                 JP   .panel_end
 .nums_funds:    ; FUNDS: 7 чисел ресурсов/золота на позициях ResKPos.
@@ -2468,7 +2451,7 @@ Resources_BuildPanelDL:
                 INC  B
                 LD   A, B
                 CP   7
-                JP   C, .res_loop
+                JR   C, .res_loop
                 ; Замки/города (верхний ряд RESSMALL, центрировано). Старт: 1 замок, 0 городов.
                 LD   HL, 506
                 CALL Render_ScaleHL_8_5_ToVertex
@@ -2483,7 +2466,7 @@ Resources_BuildPanelDL:
                 LD   (ResPenX), HL
                 LD   HL, 0                    ; городов
                 CALL Render_Number16C
-                JP   .panel_end
+                JR   .panel_end
 .nums_date:     ; DATE (как оригинал): "Month: M Week: W" + "Day: D" из GameDay.
                 ; d=GameDay-1; dow=d mod7 +1; q=d/7; week=q mod4 +1; month=q/4 +1.
                 LD   HL, (GameDay)
@@ -2553,8 +2536,7 @@ Resources_BuildPanelDL:
                 LD   HL, CMD_ADDRESS_PTR        ; src Z80
                 LD   A, (RESOURCE_PANEL_RAMG >> 16) & #FF
                 LD   DE, RESOURCE_PANEL_RAMG & #FFFF
-                CALL FT.WriteMem
-                RET
+                JP   FT.WriteMem
 
 ; ============================ Fog of war =============================
 ; explored-битмап карты (бит = MAP0_W*tileY + tileX), 0 = туман. Каждый кадр
@@ -2786,8 +2768,7 @@ Render_FogCmd:
                 JR   C, .row
                 LD   HL, #2100
                 LD   DE, #0000
-                CALL Render_CmdBufWrite32     ; END
-                RET
+                JP   Render_CmdBufWrite32     ; END
 
 ; in A=экранный тайл → HL = scale(tile*32 + 16) (центр тайла)
 Fog_TileCenter: LD   L, A
@@ -2848,8 +2829,7 @@ Render_WaterCycle:
                 LD   D, (WATER_CYCLE_BANK1_RAMG >> 8) & #FF
                 LD   E, WATER_CYCLE_BANK1_RAMG & #FF
                 LD   BC, WATER_CYCLE_COUNT * 2
-                CALL FT.WriteMem
-                RET
+                JP   FT.WriteMem
 
 WaterCycleCounter: DEFB 0
 WaterCycleBuf:     DEFS WATER_CYCLE_COUNT * 2
@@ -2934,8 +2914,7 @@ Render_MapAnimCmd:
                 CALL .walk
                 LD   HL, #2100
                 LD   DE, #0000
-                CALL Render_CmdBufWrite32          ; END
-                RET
+                JP   Render_CmdBufWrite32          ; END
 .walk:          LD   IX, MapAnimTable
                 LD   A, MAP_ANIM_COUNT
                 LD   (MapAnimRemaining), A
@@ -2972,11 +2951,11 @@ Render_MapAnimCmd:
 .edge:          XOR  A                             ; край
 .gate:          LD   HL, MapAnimPassCentral
                 CP   (HL)
-                JP   NZ, .skip                     ; не наш проход → не эмитим (но IX двигаем)
+                JR   NZ, .skip                     ; не наш проход → не эмитим (но IX двигаем)
                 ; кап: сверх MAP_ANIM_MAX_PER_FRAME объектов в кадре — фриз (база без кадра)
                 LD   A, (MapAnimEmitted)
                 CP   MAP_ANIM_MAX_PER_FRAME
-                JP   NC, .skip
+                JR   NC, .skip
                 INC  A
                 LD   (MapAnimEmitted), A
                 PUSH BC                            ; сохранить sx(C),sy(B)
@@ -3012,25 +2991,15 @@ Render_MapAnimCmd:
                 LD   (.frameoy), A                 ; oy (signed)
                 POP  BC                            ; sx(C),sy(B)
                 ; world_screen_x = sx*32 + ox
-                LD   L, C
-                LD   H, 0
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; sx*32
+                LD   A, C
+                CALL Tile_MulA32ToHL                ; sx*32
                 LD   A, (.frameox)
                 CALL .addsigned
                 CALL Render_ScaleHL_8_5_ToVertex
                 LD   (RenderPathVertexX), HL
                 ; world_screen_y = sy*32 + oy
-                LD   L, B
-                LD   H, 0
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL
-                ADD  HL, HL                        ; sy*32
+                LD   A, B
+                CALL Tile_MulA32ToHL                ; sy*32
                 LD   A, (.frameoy)
                 CALL .addsigned
                 CALL Render_ScaleHL_8_5_ToVertex
@@ -3152,8 +3121,7 @@ HeroMarker_UpdateDLPosition:
                 RET  Z                             ; кадр не сменился → буфер/SOURCE уже верны
                 LD   A, B
                 LD   (HeroLastFrameIdx), A
-                CALL HeroAnim_StreamFrame          ; A=индекс → грузит невидимый буфер + SOURCE
-                RET
+                JP   HeroAnim_StreamFrame          ; A=индекс → грузит невидимый буфер + SOURCE
 HeroAnimFrame:  DEFB 0
 HeroAnimDiv:    DEFB 0
 HeroLastFrameIdx: DEFB #FF
@@ -3239,8 +3207,7 @@ Render_WorldXToViewportHL:
                 OR   A
                 SBC  HL, DE
                 POP  HL
-                JR   NC, .offscreen
-                RET
+                RET  C
 .offscreen:    LD   HL, 2048
                 endif
                 RET
@@ -3259,8 +3226,7 @@ Render_WorldYToViewportHL:
                 OR   A
                 SBC  HL, DE
                 POP  HL
-                JR   NC, .offscreen
-                RET
+                RET  C
 .offscreen:    LD   HL, 2048
                 endif
                 RET
@@ -3605,6 +3571,6 @@ RUNTIME_CMD_FRAME_MAX_WITH_ACTOR EQU RUNTIME_CMD_FRAME_MAX + (ACTOR_DL_SIZE - 4)
                 ASSERT RUNTIME_CMD_FRAME_MAX <= 4096
                 ASSERT ((CMD_ADDRESS_PTR & #C000) == ((CMD_ADDRESS_PTR + RUNTIME_CMD_FRAME_MAX - 1) & #C000))
                 endif
-                ASSERT RUNTIME_DL_BUFFER + RUNTIME_BASE_DL_SIZE <= StackTop
+                ASSERT RUNTIME_DL_BUFFER + RUNTIME_BASE_DL_SIZE <= #C000
 
                 endif
