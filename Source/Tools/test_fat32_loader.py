@@ -137,6 +137,38 @@ class LoaderTests(unittest.TestCase):
         self.open(m)
         self.read(m,data,0)
 
+    def test_repeat_load_reuses_card_and_directory(self):
+        # Каждая смена сцены вызывает Init/Mount/Open. Повторная загрузка не должна
+        # заново инициализировать карту и искать /Games/HMM2 с корня.
+        disk,data=fixture(2048,8)
+        m=self.machine(disk,'sdhc')
+        self.call(m,'Loader_Init')
+        self.call(m,'Loader_Mount')
+        n0=len(m.sd.commands)
+        self.open(m)
+        first_open=len(m.sd.commands)-n0
+        self.read(m,data,5,2)
+        n1=len(m.sd.commands)
+        self.call(m,'Loader_Init')
+        self.call(m,'Loader_Mount')
+        self.assertEqual(len(m.sd.commands),n1,'повторные Init/Mount не должны обращаться к карте')
+        self.open(m)
+        second_open=len(m.sd.commands)-n1
+        self.assertLess(second_open,first_open,'открытие по кэшу каталога')
+        self.read(m,data,7,3)
+        # Ошибка обмена: следующий Init обязан заново инициализировать карту.
+        self.seek(m,0)
+        m.sd.fail_lba=disk.data_start+(100-2)*disk.spc
+        self.call(m,'Loader_ReadSectors',c=0xA1,b=1,h=0,l=0)
+        m.sd.fail_lba=None
+        n2=len(m.sd.commands)
+        self.call(m,'Loader_Init')
+        self.assertIn(0,[cmd for cmd,arg in m.sd.commands[n2:]],'после ошибки нужен CMD0')
+        self.call(m,'Loader_Mount')
+        self.open(m)
+        self.read(m,data,0,2)
+        print(f'  OK повторная загрузка: open {first_open} -> {second_open} SD-команд, Init/Mount без обращений',flush=True)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

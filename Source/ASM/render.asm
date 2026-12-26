@@ -1614,10 +1614,73 @@ Render_Cursor:
                 JP   FT.WriteDL
 
 Render_CursorCmd:
+                LD   A, (FadeAlpha)
+                INC  A
+                CALL NZ, Render_FadeOverlayCmd   ; затемнение сцены под курсором (Fade_Run)
                 CALL Cursor_UpdateDLPosition
                 LD   HL, CURSOR_DL
                 LD   BC, CURSOR_DL_SIZE
                 JP   Render_CmdBufCopy
+
+; Затемнение экрана по OpenHMM2 (ui_tool.cpp:52-116, fadeDisplay): 6 кадров за
+; 100 мс (screenFadeFrameCount=6, screenFadeTimeMs=100), кадр изображения = img*a/255.
+; fadeOutDisplay (:624): a = 213,170,128,85,43 и 0 — последний, чёрный, кадр даёт
+; Render_BlackFrame вызывающего. fadeInDisplay (:646): a = 42,85,127,170,212 и 255 —
+; последний кадр обычный. Каждый кадр — Render_Frame текущей сцены (vsync = 1 кадр),
+; поверх сцены чёрный прямоугольник с альфой 255-a; курсор не затемняется.
+FADE_OVERLAY_FRAMES EQU 5
+Fade_OutScene:  LD   HL, FadeOutAlpha
+                JR   Fade_Run
+Fade_InScene:   LD   HL, FadeInAlpha
+Fade_Run:       LD   B, FADE_OVERLAY_FRAMES
+.frame:         LD   A, (HL)
+                LD   (FadeAlpha), A
+                PUSH HL
+                PUSH BC
+                CALL Render_Frame
+                POP  BC
+                POP  HL
+                INC  HL
+                DJNZ .frame
+                LD   A, 255
+                LD   (FadeAlpha), A
+                RET
+FadeOutAlpha:   DEFB 213, 170, 128, 85, 43
+FadeInAlpha:    DEFB 42, 85, 127, 170, 212
+FadeAlpha:      DEFB 255                        ; 255 = без затемнения
+
+; Оверлей: 14 команд DL, состояние сцены сохраняется SAVE/RESTORE_CONTEXT.
+; Нет места в CMD-буфере под оверлей и курсор — кадр без затемнения (не переполнять).
+Render_FadeOverlayCmd:
+                LD   HL, (FT.Coprocessor.BufferPtr)
+                LD   DE, CMD_ADDRESS_PTR + 4092 - FADE_OVERLAY_SIZE - CURSOR_DL_SIZE
+                OR   A
+                SBC  HL, DE
+                RET  NC
+                LD   A, (FadeAlpha)
+                CPL                                 ; альфа чёрного слоя = 255 - a
+                LD   (FadeOverlay_A), A
+                LD   HL, FadeOverlay_DL
+                LD   BC, FADE_OVERLAY_SIZE
+                JP   Render_CmdBufCopy
+FadeOverlay_DL:
+                DEFW #0000, #2200                   ; SAVE_CONTEXT
+                DEFW #0000, #1B00                   ; SCISSOR_XY 0,0
+                DEFW #0300, #1C40                   ; SCISSOR_SIZE 1024,768
+                DEFW #0000, #2B00                   ; VERTEX_TRANSLATE_X 0
+                DEFW #0000, #2C00                   ; VERTEX_TRANSLATE_Y 0
+                DEFW #0000, #0400                   ; COLOR_RGB 0,0,0
+FadeOverlay_A   EQU $
+                DEFW #0000, #1000                   ; COLOR_A (младший байт = 255-a)
+                DEFW #0014, #0B00                   ; BLEND_FUNC SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+                DEFW #0010, #0E00                   ; LINE_WIDTH 16: покрытие RECTS = 1 (сцена
+                                                    ; оставляет 13/16 → слой был бы прозрачнее на 19%)
+                DEFW #0009, #1F00                   ; BEGIN RECTS
+                DEFW #0000, #4000                   ; VERTEX2F 0,0
+                DEFW #B000, #5FFF                   ; VERTEX2F 16383,12288 (1023.9, 768 px)
+                DEFW #0000, #2100                   ; END
+                DEFW #0000, #2300                   ; RESTORE_CONTEXT
+FADE_OVERLAY_SIZE EQU $ - FadeOverlay_DL
 
 Render_AdventureUICmd:
                 ; Рамка — DEFB-блоб через FIFO (прежний путь): большой CMD_APPEND (1.4КБ
@@ -2551,6 +2614,17 @@ FogColsLeft:    DEFB 0
 FogSX:          DEFB 0
 FogSY:          DEFB 0
 FogRunStart:    DEFB #FF
+; Кэш блока DL тумана (Render_FogCmd): страница Z80, мапится в slot3 на время копии.
+FOG_CACHE_PAGE  EQU #94
+FOG_CACHE_MAX   EQU 5 * 4 + (GAME_VIEW_TILE_W + 1) * (GAME_VIEW_TILE_H + 1) * 4 + 4
+FogCacheValid:  DEFB 0                       ; 0 = пересобрать (новый туман / RAM_G перезалит)
+FogCacheOX:     DEFB 0                       ; origin, для которого собран блок
+FogCacheOY:     DEFB 0
+FogCacheBytes:  DEFW 0
+FogRevealPos:   DEFW #FFFF                   ; клетка героя последнего раскрытия (L=X, H=Y)
+                ASSERT FogCacheOY == FogCacheOX + 1
+                ASSERT HeroTileY == HeroTileX + 1
+                ASSERT FOG_CACHE_MAX <= #4000
 
 ; in: D=worldX, E=worldY  out: HL=адрес байта в FogExplored, B=маска бита
 Fog_BitPtr:     LD   L, E
@@ -2616,6 +2690,8 @@ Fog_RevealHero:
                 LD   A, (HL)
                 OR   B
                 LD   (HL), A             ; пометить разведанным
+                XOR  A
+                LD   (FogCacheValid), A  ; туман изменился → пересобрать блок DL
                 POP  DE
                 PUSH DE
                 CALL Minimap_RevealTile  ; впервые разведан → раскрыть на мини-карте
@@ -2709,14 +2785,78 @@ Minimap_RevealTile:
                 RET
 MinimapPixBuf:  DEFS 4
 
+; Перерисовать радар по всем разведанным клеткам. Objects_Upload на каждом входе на
+; карту перезаливает текстуру радара «под туманом», а Fog_RevealHero рисует только
+; впервые разведанные клетки — после города/боя радар оставался чёрным.
+Minimap_RepaintExplored:
+                LD   E, 0                    ; worldY
+.row:           LD   D, 0                    ; worldX
+.col:           PUSH DE
+                CALL Fog_BitPtr
+                LD   A, (HL)
+                AND  B
+                POP  DE
+                JR   Z, .next
+                PUSH DE
+                CALL Minimap_RevealTile      ; портит A, BC, DE, HL
+                POP  DE
+.next:          INC  D
+                LD   A, D
+                CP   MAP0_W
+                JR   C, .col
+                INC  E
+                LD   A, E
+                CP   MAP0_H
+                JR   C, .row
+                RET
+
 ; Туман примитивами FT812: сглаженный (anti-aliased) чёрный POINT-круг на каждом
 ; неразведанном видимом тайле. Перекрывающиеся круги дают сплошную внутренность,
 ; а их AA-края (через SRC_ALPHA) — мягкую облачную границу. Без спрайтов/атласа.
+;
+; Блок команд тумана (всё, кроме VERTEX_TRANSLATE сдвига) зависит только от origin
+; окна и FogExplored. Он собирается заново лишь при их изменении и сохраняется в
+; странице FOG_CACHE_PAGE; в остальных кадрах копируется в CMD-буфер готовым.
+; DL тот же байт-в-байт, а 225 проверок клеток с масштабом вершин (~190 тыс.
+; тактов) не повторяются каждый кадр. Не CMD_APPEND: большое чтение RAM_G
+; сопроцессором на железе «рассыпало строки» (см. Render_AdventureUICmd).
+; Раскрытие вокруг героя идемпотентно — только при смене клетки героя.
 Render_FogCmd:
+                LD   HL, (HeroTileX)            ; L = HeroTileX, H = HeroTileY
+                LD   DE, (FogRevealPos)
+                OR   A
+                SBC  HL, DE
+                JR   Z, .revealed
+                ADD  HL, DE
+                LD   (FogRevealPos), HL
                 CALL Fog_RevealHero
-                LD   HL, RuntimeDL_ObjectTranslate
+.revealed:      LD   HL, RuntimeDL_ObjectTranslate
                 LD   BC, RuntimeDL_ObjectTranslate_SIZE
                 CALL Render_CmdBufCopy
+                LD   A, (FogCacheValid)
+                OR   A
+                JR   Z, .build
+                LD   HL, FogCacheOX
+                LD   A, (ViewportOriginX)
+                CP   (HL)
+                JR   NZ, .build
+                INC  HL
+                LD   A, (ViewportOriginY)
+                CP   (HL)
+                JR   NZ, .build
+                GetPage3
+                LD   (.restoreCached), A
+                LD   A, FOG_CACHE_PAGE
+                SetPage3_A
+                LD   HL, #C000
+                LD   BC, (FogCacheBytes)
+                CALL Render_CmdBufCopy
+.restoreCached  EQU $+1
+                LD   A, #00
+                SetPage3_A
+                RET
+.build:         LD   HL, (FT.Coprocessor.BufferPtr)
+                LD   (.blockStart), HL
                 LD   HL, #0400
                 LD   DE, #0000
                 CALL Render_CmdBufWrite32     ; COLOR_RGB 0,0,0
@@ -2768,7 +2908,34 @@ Render_FogCmd:
                 JR   C, .row
                 LD   HL, #2100
                 LD   DE, #0000
-                JP   Render_CmdBufWrite32     ; END
+                CALL Render_CmdBufWrite32     ; END
+                ; Блок уже в CMD-буфере этого кадра (slot2); копия в FOG_CACHE_PAGE
+                ; для следующих кадров.
+                LD   HL, (FT.Coprocessor.BufferPtr)
+.blockStart     EQU $+1
+                LD   DE, #0000
+                OR   A
+                SBC  HL, DE
+                LD   B, H
+                LD   C, L
+                LD   (FogCacheBytes), BC
+                EX   DE, HL                   ; HL = начало блока
+                GetPage3
+                LD   (.restoreBuilt), A
+                LD   A, FOG_CACHE_PAGE
+                SetPage3_A
+                LD   DE, #C000
+                LDIR
+.restoreBuilt   EQU $+1
+                LD   A, #00
+                SetPage3_A
+                LD   A, (ViewportOriginX)
+                LD   (FogCacheOX), A
+                LD   A, (ViewportOriginY)
+                LD   (FogCacheOY), A
+                LD   A, 1
+                LD   (FogCacheValid), A
+                RET
 
 ; in A=экранный тайл → HL = scale(tile*32 + 16) (центр тайла)
 Fog_TileCenter: LD   L, A
@@ -2823,6 +2990,9 @@ Render_WaterCycle:
                 LD   D, (WATER_CYCLE_BANK0_RAMG >> 8) & #FF
                 LD   E, WATER_CYCLE_BANK0_RAMG & #FF
                 LD   BC, WATER_CYCLE_COUNT * 2
+                if COMPOSITE_RING
+                JP   FT.WriteMem                 ; кольцевой кэш: один банк, одна палитра
+                else
                 CALL FT.WriteMem
                 LD   HL, WaterCycleBuf
                 LD   A, (WATER_CYCLE_BANK1_RAMG >> 16) & #FF
@@ -2830,6 +3000,7 @@ Render_WaterCycle:
                 LD   E, WATER_CYCLE_BANK1_RAMG & #FF
                 LD   BC, WATER_CYCLE_COUNT * 2
                 JP   FT.WriteMem
+                endif
 
 WaterCycleCounter: DEFB 0
 WaterCycleBuf:     DEFS WATER_CYCLE_COUNT * 2

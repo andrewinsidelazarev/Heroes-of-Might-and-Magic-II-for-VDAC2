@@ -604,6 +604,12 @@ class HMM2UnrealVDAC2Machine(HMM2FullZ80Emulator):  # type: ignore[misc, valid-t
             return self.zc_status
         if low == 0x57:
             return self._zc_read_data(port)
+        if low == 0xAF and (port >> 8) & 0xFF != 0x27:
+            # Init_Video читает статус через IN A,(#AF): старший байт порта = текущий A
+            # (после Init_Int он не 0). На железе игра стартует, значит TS-Conf отдаёт
+            # статус VDAC2 (биты 2:0 = 111). Без этого FT_BOOT_UP пропускается и
+            # BT8XXEMU остаётся в режиме 480x272 без кадров.
+            return 0x07
         return super().in_port(port)
 
     def out_port(self, port: int, value: int) -> None:

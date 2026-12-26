@@ -60,9 +60,17 @@ COMPOSITE_BG_PALETTE_SIZE = 512
 COMPOSITE_BG_TILE_OFFSET = ((COMPOSITE_BG_PALETTE_SIZE + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)) if COMPOSITE_BG_PALETTED4444 else 0
 COMPOSITE_BG_TILE_BASE = RAMG_TERRAIN_BASE + COMPOSITE_BG_TILE_OFFSET
 COMPOSITE_TILE_BYTES = TILE_PX * TILE_PX if COMPOSITE_BG_PALETTED4444 else TILE_PX * TILE_PX * 2
-COMPOSITE_SLOT_COUNT = PACK_VIEW_W * PACK_VIEW_H
+# Кольцевой кэш фона: слот тайла = (x mod RING_W, y mod RING_H), RING = окно + 1.
+# DL рисует PACK_VIEW_W x PACK_VIEW_H тайлов от origin; при сдвиге origin на 1
+# новая полоса (o+PACK_VIEW) попадает в слот (o-1) mod RING, который показанный
+# кадр уже не читает. Поэтому хватает ОДНОГО банка и заливки одной полосы
+# (15 КБ) вместо полной перезаливки окна (225 КБ) в задний банк.
+COMPOSITE_RING = COMPOSITE_STATIC_TILEMAP and os.environ.get("HMM2_COMPOSITE_RING", "1") != "0"
+COMPOSITE_RING_W = PACK_VIEW_W + 1 if COMPOSITE_RING else PACK_VIEW_W
+COMPOSITE_RING_H = PACK_VIEW_H + 1 if COMPOSITE_RING else PACK_VIEW_H
+COMPOSITE_SLOT_COUNT = COMPOSITE_RING_W * COMPOSITE_RING_H
 COMPOSITE_TILE_CACHE_SIZE = COMPOSITE_BG_TILE_OFFSET + COMPOSITE_SLOT_COUNT * COMPOSITE_TILE_BYTES
-COMPOSITE_CACHE_BANKS = 2 if COMPOSITE_STATIC_TILEMAP else 1
+COMPOSITE_CACHE_BANKS = 1 if COMPOSITE_RING else (2 if COMPOSITE_STATIC_TILEMAP else 1)
 COMPOSITE_RAMG_CACHE_SIZE = COMPOSITE_TILE_CACHE_SIZE * COMPOSITE_CACHE_BANKS
 RAMG_OBJECT_BASE = ((COMPOSITE_RAMG_CACHE_SIZE + 0x0FFF) & ~0x0FFF) if COMPOSITE_STATIC_TILEMAP else 0x070000
 # Глобальный курсор: ПОСТОЯННАЯ зона RAM_G выше object atlas.
@@ -582,6 +590,8 @@ def build_composite_upload_scripts(width: int, height: int, max_x: int, max_y: i
 
 
 def composite_slot_for_tile(x: int, y: int) -> int:
+    if COMPOSITE_RING:
+        return (y % COMPOSITE_RING_H) * COMPOSITE_RING_W + (x % COMPOSITE_RING_W)
     sx = x % PACK_VIEW_W
     sy = y % PACK_VIEW_H
     if sx < RUNTIME_SPLIT_X:
@@ -2111,6 +2121,7 @@ def write_terrain_inc(path: Path, terrain_chunks, object_chunks, viewport_chunks
         "VIEWPORT_DL_PACK       EQU 1",
         f"RUNTIME_TILEMAP_RENDER EQU {1 if RUNTIME_TILEMAP_RENDER else 0}",
         f"COMPOSITE_STATIC_TILEMAP EQU {1 if COMPOSITE_STATIC_TILEMAP else 0}",
+        f"COMPOSITE_RING EQU {1 if COMPOSITE_RING else 0}",
         f"VIEWPORT_ORIGIN_MAX_X  EQU {max_x}",
         f"VIEWPORT_ORIGIN_MAX_Y  EQU {max_y}",
         f"VIEWPORT_ORIGIN_COUNT_X EQU {max_x + 1}",
@@ -2334,6 +2345,8 @@ def write_runtime_map_inc(path: Path, width: int, height: int, tiles, terrain_re
             f"COMPOSITE_BG_TILE_BASE EQU #{COMPOSITE_BG_TILE_BASE:06X}",
             f"COMPOSITE_BG_PALETTED4444 EQU {1 if COMPOSITE_BG_PALETTED4444 else 0}",
             f"COMPOSITE_CACHE_BANKS EQU {COMPOSITE_CACHE_BANKS}",
+            f"COMPOSITE_RING_W EQU {COMPOSITE_RING_W}",
+            f"COMPOSITE_RING_H EQU {COMPOSITE_RING_H}",
             f"COMPOSITE_CACHE_BANK_SIZE EQU {COMPOSITE_TILE_CACHE_SIZE}",
             f"COMPOSITE_CACHE_BANK1_RAMG EQU #{(RAMG_TERRAIN_BASE + COMPOSITE_TILE_CACHE_SIZE):06X}",
             f"MAP_TERRAIN_CELLS_PAGE EQU #{runtime_map_cells_page:02X}",
@@ -2434,52 +2447,128 @@ def write_runtime_map_inc(path: Path, width: int, height: int, tiles, terrain_re
                 "                POP  HL",
                 "                RET",
                 "",
-                "CompositeTiles_UploadForScroll:",
-                "                CALL CompositeBank_SelectNext",
-                "                JR   CompositeTiles_UploadFull",
-                "                LD   A, (RuntimeLastOriginX)",
-                "                CP   #FF",
-                "                JR   Z, CompositeTiles_UploadFull",
-                "                LD   A, (ViewportOriginY)",
-                "                LD   B, A",
-                "                LD   A, (RuntimeLastOriginY)",
-                "                CP   B",
-                "                JR   NZ, CompositeUpload_CheckY",
-                "                LD   A, (ViewportOriginX)",
-                "                LD   B, A",
-                "                LD   A, (RuntimeLastOriginX)",
-                "                CP   B",
-                "                RET  Z",
-                "                INC  A",
-                "                CP   B",
-                "                JR   Z, CompositeTiles_UploadRight",
-                "                LD   A, (ViewportOriginX)",
-                "                INC  A",
-                "                LD   B, A",
-                "                LD   A, (RuntimeLastOriginX)",
-                "                CP   B",
-                "                JP   Z, CompositeTiles_UploadLeft",
-                "                JR   CompositeTiles_UploadFull",
-                "CompositeUpload_CheckY:",
-                "                LD   A, (ViewportOriginX)",
-                "                LD   B, A",
-                "                LD   A, (RuntimeLastOriginX)",
-                "                CP   B",
-                "                JR   NZ, CompositeTiles_UploadFull",
-                "                LD   A, (ViewportOriginY)",
-                "                LD   B, A",
-                "                LD   A, (RuntimeLastOriginY)",
-                "                INC  A",
-                "                CP   B",
-                "                JP   Z, CompositeTiles_UploadDown",
-                "                LD   A, (ViewportOriginY)",
-                "                INC  A",
-                "                LD   B, A",
-                "                LD   A, (RuntimeLastOriginY)",
-                "                CP   B",
-                "                JP   Z, CompositeTiles_UploadUp",
-                "                JR   CompositeTiles_UploadFull",
-                "",
+            ]
+        )
+        if COMPOSITE_RING:
+            lines.extend(
+                [
+                    # Кольцо: заливаем только новые полосы (диагональ = колонка + строка).
+                    # Прыжок (>1 тайла по оси) перезаписал бы слоты, которые читает
+                    # показанный кадр, поэтому сначала показываем чёрный кадр.
+                    "CompositeTiles_UploadForScroll:",
+                    "                LD   A, (RuntimeLastOriginX)",
+                    "                CP   #FF",
+                    "                JP   Z, CompositeTiles_UploadFull",
+                    "                LD   A, (ViewportOriginX)",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginX)",
+                    "                CALL CompositeUpload_Delta",
+                    "                LD   (CompositeUpload_DeltaX), A",
+                    "                LD   A, (ViewportOriginY)",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginY)",
+                    "                CALL CompositeUpload_Delta",
+                    "                LD   (CompositeUpload_DeltaY), A",
+                    "                CP   3",
+                    "                JR   Z, CompositeTiles_UploadJump",
+                    "                LD   A, (CompositeUpload_DeltaX)",
+                    "                CP   3",
+                    "                JR   Z, CompositeTiles_UploadJump",
+                    "                CP   1",
+                    "                CALL Z, CompositeTiles_UploadRight",
+                    "                LD   A, (CompositeUpload_DeltaX)",
+                    "                CP   2",
+                    "                CALL Z, CompositeTiles_UploadLeft",
+                    "                LD   A, (CompositeUpload_DeltaY)",
+                    "                CP   1",
+                    "                JP   Z, CompositeTiles_UploadDown",
+                    "                CP   2",
+                    "                JP   Z, CompositeTiles_UploadUp",
+                    "                RET",
+                    "",
+                    "CompositeTiles_UploadJump:",
+                    "                CALL Render_BlackFrame",
+                    "                JP   CompositeTiles_UploadFull",
+                    "",
+                    "; IN: A=прежний origin, B=новый. OUT: A=0 без сдвига, 1 = +1, 2 = -1, 3 = прыжок.",
+                    "CompositeUpload_Delta:",
+                    "                CP   B",
+                    "                JR   Z, .same",
+                    "                INC  A",
+                    "                CP   B",
+                    "                JR   Z, .plus",
+                    "                SUB  2",
+                    "                CP   B",
+                    "                JR   Z, .minus",
+                    "                LD   A, 3",
+                    "                RET",
+                    ".same:         XOR  A",
+                    "                RET",
+                    ".plus:         LD   A, 1",
+                    "                RET",
+                    ".minus:        LD   A, 2",
+                    "                RET",
+                    "",
+                    "CompositeUpload_DeltaX:",
+                    "                DEFB 0",
+                    "CompositeUpload_DeltaY:",
+                    "                DEFB 0",
+                    "",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "CompositeTiles_UploadForScroll:",
+                    "                CALL CompositeBank_SelectNext",
+                    "                JR   CompositeTiles_UploadFull",
+                    "                LD   A, (RuntimeLastOriginX)",
+                    "                CP   #FF",
+                    "                JR   Z, CompositeTiles_UploadFull",
+                    "                LD   A, (ViewportOriginY)",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginY)",
+                    "                CP   B",
+                    "                JR   NZ, CompositeUpload_CheckY",
+                    "                LD   A, (ViewportOriginX)",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginX)",
+                    "                CP   B",
+                    "                RET  Z",
+                    "                INC  A",
+                    "                CP   B",
+                    "                JR   Z, CompositeTiles_UploadRight",
+                    "                LD   A, (ViewportOriginX)",
+                    "                INC  A",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginX)",
+                    "                CP   B",
+                    "                JP   Z, CompositeTiles_UploadLeft",
+                    "                JR   CompositeTiles_UploadFull",
+                    "CompositeUpload_CheckY:",
+                    "                LD   A, (ViewportOriginX)",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginX)",
+                    "                CP   B",
+                    "                JR   NZ, CompositeTiles_UploadFull",
+                    "                LD   A, (ViewportOriginY)",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginY)",
+                    "                INC  A",
+                    "                CP   B",
+                    "                JP   Z, CompositeTiles_UploadDown",
+                    "                LD   A, (ViewportOriginY)",
+                    "                INC  A",
+                    "                LD   B, A",
+                    "                LD   A, (RuntimeLastOriginY)",
+                    "                CP   B",
+                    "                JP   Z, CompositeTiles_UploadUp",
+                    "                JR   CompositeTiles_UploadFull",
+                    "",
+                ]
+            )
+        lines.extend(
+            [
                 "CompositeTiles_UploadFull:",
                 "                CALL CompositeUpload_UploadPalette",
                 "                LD   A, (ViewportOriginX)",
@@ -2496,9 +2585,9 @@ def write_runtime_map_inc(path: Path, width: int, height: int, tiles, terrain_re
                 "CompositeTiles_UploadRight:",
                 "                LD   A, (ViewportOriginX)",
                 f"                ADD  A, {PACK_VIEW_W - 1}",
-                f"                CP   {width}",
+                f"                CP   {width + 1 if COMPOSITE_RING else width}",
                 "                JR   C, .store_x",
-                f"                LD   A, {width - 1}",
+                f"                LD   A, {width if COMPOSITE_RING else width - 1}",
                 ".store_x:      LD   (CompositeUpload_StartX), A",
                 "                LD   A, (ViewportOriginY)",
                 "                LD   (CompositeUpload_StartY), A",
@@ -2526,9 +2615,9 @@ def write_runtime_map_inc(path: Path, width: int, height: int, tiles, terrain_re
                 "                LD   (CompositeUpload_StartX), A",
                 "                LD   A, (ViewportOriginY)",
                 f"                ADD  A, {PACK_VIEW_H - 1}",
-                f"                CP   {height}",
+                f"                CP   {height + 1 if COMPOSITE_RING else height}",
                 "                JR   C, .store_y",
-                f"                LD   A, {height - 1}",
+                f"                LD   A, {height if COMPOSITE_RING else height - 1}",
                 ".store_y:      LD   (CompositeUpload_StartY), A",
                 f"                LD   A, {PACK_VIEW_W}",
                 "                LD   (CompositeUpload_RectW), A",

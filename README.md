@@ -4,11 +4,16 @@
 VDAC2/FT812. Проект использует Z80-ядро, страничную упаковку SPG, потоковую
 загрузку сцен из PAK-файлов и build-time конвертацию оригинальных ресурсов HMM2.
 
-Текущая опорная версия: [v022 от 2026-09-25](Pre-releases/v022-2026-09-25-fat32-real-hardware-reference/REFERENCE.md).
-Она включает самостоятельный FAT32 Driver и готовый комплект
-[Build/SD/Games/HMM2](Pre-releases/v022-2026-09-25-fat32-real-hardware-reference/Build/SD/Games/HMM2).
-Пользователь подтвердил запуск этой сборки на реальной ZX Evolution после
-замены загрузчика, устранившей белый экран при запуске.
+Текущая версия исходников — [v023 от 26.09.2026](REFERENCE.md).
+
+При прокрутке карта обновляется полосами и работает на 59 Гц в эмуляторе.
+После выхода из города игра возвращается на карту без повторного чтения её
+страниц с SD. При смене экранов сохраняются позиция курсора и разведанные
+области на мини-карте. Переходы между сценами используют затемнение по OpenHMM2.
+
+На реальной ZX Evolution подтверждён запуск [v022](Pre-releases/v022-2026-09-25-fat32-real-hardware-reference/REFERENCE.md).
+Версия v023 пока проверена только в эмуляторах. В этом обновлении опубликованы
+только исходники и документация.
 
 ## Реализовано
 
@@ -84,26 +89,25 @@ overlay загружается из `HMM2SCN.PAK`, поэтому одного �
 
 ```bat
 python Source\Tools\battle_hang_sim.py
-python Source\Tools\test_battle_reference.py
+python Source\Tools\test_map_stream_reload.py
+python Source\Tools\test_composite_ring_scroll.py
 python Source\Tools\test_adventure_scrollbar.py
 ```
 
 `battle_hang_sim.py` — конечный анализатор известного зависания связанного
 лучника, а не Z80-эмулятор и не замена видимому runtime proof в Unreal.
 
-В v022 проверено:
+Результаты проверок при подготовке v023
 
 ```text
 sjasmplus: 0 errors, 0 warnings
-Core split: p05=12288 bytes, p06=12272 bytes
+Core split: p05=12288 bytes, p06=12246 bytes
 RAM_DL max frame=7892/8192
-RAM_G calculator: OK
-SPG build: OK
-FT812/RAM_G/DL verify: OK
-FAT32 Driver: 20 tests OK
-Loader: SDHC/SDSC v1/v2/MMC, MBR/LBA0, fragmentation/seek/EOF/errors OK
-Unreal + WC 1.11i: menu and adventure map OK
-ZX Evolution: startup confirmed by user
+RAM_G calculator, SPG build, FT812/RAM_G/DL verify: OK
+Физмодель: статика 1.03 кадра/итерацию (59 Гц), скролл worst 1.15
+Профильные тесты: 16 зелёных (см. REFERENCE.md)
+Unreal: курсор и мини-карта между экранами — подтверждено пользователем
+ZX Evolution: v022 — старт подтверждён; v023 — ещё не проверялась
 ```
 
 Оригинальные игровые ресурсы не распространяются в репозитории. Для локальной
@@ -118,8 +122,8 @@ Source/Tools/     конвертеры, упаковщики, симулятор
 Docs/TSLib/       локальная TSLib и include для целевой платформы
 Docs/             архитектура, карта памяти и описание подсистем
 Music/            исходные XMI и промежуточные MIDI
-Build/            SPG, PAK и результаты сборки
-Pre-releases/     опорные версии проекта с исходниками
+Build/            локальные результаты сборки SPG и PAK
+Pre-releases/     предыдущие опорные версии проекта с исходниками
 ```
 
 ## Память и опорная версия
@@ -128,7 +132,7 @@ Pre-releases/     опорные версии проекта с исходник
 
 - [PROJECT_MEMORY.md](PROJECT_MEMORY.md) — накопленная память проекта,
   архитектурные решения, аппаратные ограничения и подтверждённые milestones.
-- [REFERENCE.md](REFERENCE.md) — состояние текущей опорной версии v022.
+- [REFERENCE.md](REFERENCE.md) — состояние текущей опорной версии v023.
 
 Целевая платформа проекта — только VDAC2/FT812. ZX bitmap/border fallback не
 используется.

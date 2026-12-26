@@ -248,6 +248,7 @@ Loader_Leave:                                    ; CF результата raw_p
 Loader_SavedP3 EQU $+1
                 LD   A, #00
                 SetPage3_A
+                CALL Input_MouseResync           ; движение мыши за время обмена с SD не применять
                 POP  AF
                 LD   SP, (LdSavedSP)             ; вернуть основной стек (slot2 #BFFF)
                 RET
@@ -487,7 +488,7 @@ HiScores_EnterStandard_Tramp:
                 CALL HiScores_EnterStandard
                 POP  AF
                 SetPage3_A
-                RET
+                JP   Input_MouseResync            ; курсор остаётся там, где был до загрузки
 
 HiScores_Update_Tramp:                            ; HiScores_Update вернёт A=0 (остаться) / 1 (выход в меню)
                 GetPage3
@@ -533,6 +534,7 @@ Scene_RunOvl:
 .jphl:          JP   (HL)
 ; --- Город (town.asm в HMM2_TOWN_PAGE) ---
 Town_Enter_Tramp:
+                CALL Fade_OutScene                ; castle_dialog.cpp:250 fadeOutDisplay (карта)
                 CALL Render_BlackFrame            ; чёрный кадр (резидент, ДО перезаписи RAM_G)
                 LD   A, HMM2_TOWN_PAGE
                 LD   (ScnOvlPage), A
@@ -541,7 +543,9 @@ Town_Enter_Tramp:
                 CALL Scene_LoadOverlay            ; стрим town.asm в #A6 из HMM2SCN.PAK
                 LD   B, HMM2_TOWN_PAGE
                 LD   HL, Town_Enter
-                JR   Scene_RunOvl
+                CALL Scene_RunOvl
+                CALL Fade_InScene                 ; castle_dialog.cpp:480 fadeInDisplay (город)
+                JP   Input_MouseResync            ; курсор остаётся там, где был до загрузки
 Render_Town_Tramp:
                 LD   B, HMM2_TOWN_PAGE
                 LD   HL, Render_Town
@@ -552,11 +556,13 @@ Town_Update_Tramp:                                ; Town_Update вернёт A=1
                 CALL Scene_RunOvl
                 OR   A
                 RET  Z
+                CALL Fade_OutScene                ; castle_dialog.cpp:516 fadeOutDisplay (город)
                 LD   A, 1                         ; возврат из города: сохранить героя/день/ресурсы
                 LD   (AdvReenter), A
                 JP   Adventure_Enter              ; выход: назад на карту (резидент)
 ; --- Бой (battle.asm в HMM2_BATTLE_PAGE) ---
 Battle_Enter_Tramp:
+                CALL Fade_OutScene                ; battle_interface.cpp:1584 fadeOutDisplay (карта)
                 CALL Render_BlackFrame            ; чёрный кадр (резидент, ДО перезаписи RAM_G)
                 LD   A, HMM2_BATTLE_PAGE
                 LD   (ScnOvlPage), A
@@ -565,7 +571,9 @@ Battle_Enter_Tramp:
                 CALL Scene_LoadOverlay            ; стрим battle.asm в #A8 из HMM2SCN.PAK
                 LD   B, HMM2_BATTLE_PAGE
                 LD   HL, Battle_Enter
-                JR   Scene_RunOvl
+                CALL Scene_RunOvl
+                CALL Fade_InScene                 ; battle_interface.cpp:1605 fadeInDisplay (поле)
+                JP   Input_MouseResync            ; курсор остаётся там, где был до загрузки
 Render_Battle_Tramp:
                 LD   B, HMM2_BATTLE_PAGE
                 LD   HL, Render_Battle
@@ -576,6 +584,7 @@ Battle_Update_Tramp:                              ; Battle_Update вернёт A
                 CALL Scene_RunOvl
                 OR   A
                 RET  Z
+                CALL Fade_OutScene                ; battle_interface.cpp:1525 fadeOutDisplay (поле)
                 JP   Adventure_Enter              ; выход: назад на карту (резидент)
 
 ; --- Стрим ОВЕРЛЕЯ сцены (код) в его slot3-страницу из HMM2SCN.PAK (как карта из HMM2MAP) ---
@@ -629,7 +638,8 @@ Adventure_GameAreaClick:
 Menu_Enter_Tramp:
                 LD   B, HMM2_MENU_PAGE
                 LD   HL, Menu_Enter
-                JP   Scene_RunOvl
+                CALL Scene_RunOvl
+                JP   Input_MouseResync            ; курсор остаётся там, где был до загрузки
 Render_Menu_Tramp:
                 LD   B, HMM2_MENU_PAGE
                 LD   HL, Render_Menu
@@ -1189,6 +1199,7 @@ BattleOvl_End:
                 ORG  #C000
 BattleResultCacheOvl_Start:
                 include "battle_result_cache.asm"
+                include "map_stream_ovl.asm"        ; Adventure_LoadMap: только грязные страницы карты
 BattleResultCacheOvl_End:
                 ASSERT BattleResultCacheOvl_End <= #FFFF
                 SAVEBIN "Build/battle_result_cache_ovl.bin", BattleResultCacheOvl_Start, BattleResultCacheOvl_End - BattleResultCacheOvl_Start

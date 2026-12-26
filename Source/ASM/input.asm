@@ -91,6 +91,24 @@ Input_ClearState:
                 LD   (Input_DrainCnt), A
                 RET
 
+; Перебазировать счётчики Kempston-мыши на текущие значения порта, не двигая курсор.
+; Движение за время загрузки (секунды без опроса) не применяется: драйвер берёт
+; знаковую разность 8-битных счётчиков (+-127), при большом сдвиге она переполнялась,
+; и курсор после смены экрана оказывался в случайном месте. Сохраняет все регистры.
+Input_MouseResync:
+                PUSH AF
+                PUSH BC
+                PUSH DE
+                CALL Input.Mouse.GetMouseXY          ; E = порт X, D = порт Y
+                LD   A, E
+                LD   (Input.Mouse.LastValueFromMousePortX), A
+                LD   A, D
+                LD   (Input.Mouse.LastValueFromMousePortY), A
+                POP  DE
+                POP  BC
+                POP  AF
+                RET
+
 Input_DiscardPS2Fifo:
                 LD   BC, #EFF7 : LD A, #80 : OUT (C), A
                 LD   BC, #DFF7 : LD A, #F0 : OUT (C), A

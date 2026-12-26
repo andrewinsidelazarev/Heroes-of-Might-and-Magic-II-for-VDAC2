@@ -78,11 +78,20 @@ def _seed_composite_cache_origin0(emu: "HMM2FullZ80Emulator") -> None:
     terrain_size = equ(terrain_inc, "TERRAIN_ATLAS_SIZE")
     payload = _read_chunks(ROOT / "Assets" / "Converted" / "Terrain", "SKIRMISH_GROUND32_p*.bin", terrain_size)
     map_w = equ(ROOT / "Source" / "ASM" / "generated_map.inc", "MAP0_W")
+    try:
+        ring = equ(terrain_inc, "COMPOSITE_RING")
+    except RuntimeError:
+        ring = 0
+    ring_w = equ(runtime_inc, "COMPOSITE_RING_W") if ring else 0
+    ring_h = equ(runtime_inc, "COMPOSITE_RING_H") if ring else 0
     emu.ft.ram_g[:palette_size] = payload[:palette_size]
     for y in range(view_h):
         for x in range(view_w):
             src = tile_base + (y * map_w + x) * tile_bytes
-            slot = (y * split_x + x) if x < split_x else (split_x * view_h + y * (view_w - split_x) + (x - split_x))
+            if ring:
+                slot = (y % ring_h) * ring_w + (x % ring_w)
+            else:
+                slot = (y * split_x + x) if x < split_x else (split_x * view_h + y * (view_w - split_x) + (x - split_x))
             dst = tile_base + slot * tile_bytes
             emu.ft.ram_g[dst:dst + tile_bytes] = payload[src:src + tile_bytes]
 

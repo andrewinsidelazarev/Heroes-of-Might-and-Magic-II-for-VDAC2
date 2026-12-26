@@ -86,6 +86,14 @@ Fat_Enter:
                 LD A,(Fat_Operation)
                 CP 3
                 CALL Z,Fat_Read
+                ; Ошибка обмена с картой: следующий Loader_Init/Mount выполнят
+                ; полную инициализацию, а не вернут сохранённое состояние.
+                LD A,(Fat_IOError)
+                OR A
+                JR Z,.ioOk
+                LD A,1
+                LD (Fat_NeedInit),A
+.ioOk:
                 ; Результат отдельно от AF: выбор ветки меняет флаги.
                 LD A,(Fat_Result)
                 OR A
@@ -110,8 +118,22 @@ Fat_Enter:
                 ; slot2=Core+1 и исходный slot3. Стек снова доступен в slot1.
                 RET
 
+; Карта инициализируется один раз за сеанс игры: CMD0/ACMD41 и поиск
+; /Games/HMM2 на каждой смене сцены давали паузу при каждой загрузке.
+; Полная инициализация повторяется только после ошибки обмена (Fat_NeedInit).
 Fat_Init:
                 XOR A
+                LD (Fat_FileOpen),A             ; как и прежде: после Init файл не открыт
+                LD A,(Fat_NeedInit)
+                OR A
+                JR NZ,.full
+                LD A,(Fat_Ready)
+                OR A
+                JR Z,.full
+                LD (Fat_Result),A               ; A=1: карта уже готова
+                RET
+.full:          XOR A
+                LD (Fat_NeedInit),A
                 LD (Fat_Ready),A
                 LD (Fat_Mounted),A
                 LD (Fat_FileOpen),A
@@ -132,8 +154,17 @@ Fat_Init:
 Fat_Mount:
                 XOR A
                 LD (Fat_Result),A
-                LD (Fat_Mounted),A
                 LD (Fat_FileOpen),A
+                LD A,(Fat_NeedInit)
+                OR A
+                JR NZ,.full
+                LD A,(Fat_Mounted)
+                OR A
+                JR Z,.full
+                LD (Fat_Result),A               ; A=1: раздел уже смонтирован
+                RET
+.full:          XOR A
+                LD (Fat_Mounted),A
                 LD A,(Fat_Ready)
                 OR A
                 RET Z
@@ -416,6 +447,7 @@ Fat_Mounted:    DB 0
 Fat_FileOpen:   DB 0
 Fat_DirCached:  DB 0
 Fat_IOError:    DB 0
+Fat_NeedInit:   DB 0
 Fat_Page0:      DB 0
 Fat_Page1:      DB 0
 Fat_SavedSP:    DW 0

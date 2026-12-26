@@ -60,6 +60,18 @@ def expected_composite_cache(full_tiles: bytes, map_w: int, view_w: int, view_h:
     return bytes(out)
 
 
+def composite_ring_offsets(map_w: int, view_w: int, view_h: int, ring_w: int, ring_h: int, tile_bytes: int, tile_offset: int, origin_x: int = 0, origin_y: int = 0):
+    """Кольцевой кэш: тайл (x,y) окна живёт в слоте (x mod ring_w, y mod ring_h).
+    Возвращает пары (смещение в атласе-источнике, смещение слота в RAM_G-кэше)
+    для всех тайлов окна. Слоты вне окна содержат прошлые тайлы и не сверяются."""
+    pairs = []
+    for y in range(origin_y, origin_y + view_h):
+        for x in range(origin_x, origin_x + view_w):
+            slot = (y % ring_h) * ring_w + (x % ring_w)
+            pairs.append((tile_offset + (y * map_w + x) * tile_bytes, tile_offset + slot * tile_bytes))
+    return pairs
+
+
 def main() -> int:
     emu = HMM2FullZ80Emulator(ROOT)
     regs = attach_hmm2_shadow(emu)
@@ -102,27 +114,52 @@ def main() -> int:
         for _sym in ("RuntimeLastOriginX", "RuntimeLastOriginY"):
             if _sym in emu.sym:
                 emu.set_byte(emu.sym[_sym], 0xFF)  # пометить грязным → перезалить origin 0
+        # Adventure_Enter уже отрисовал кадры появления карты (fadeInDisplay), и цикл
+        # палитры воды ушёл вперёд; сверка ждёт исходную палитру (шаг 0 за 4 кадра).
+        if "WaterCycleCounter" in emu.sym:
+            emu.set_byte(emu.sym["WaterCycleCounter"], 0)
         for _ in range(4):  # дать кэшу полностью перезалиться на origin 0
             render_frame()
         rendered_for_cache = True
         terrain_size = read_equ(ROOT / "Source" / "ASM" / "generated_terrain.inc", "TERRAIN_ATLAS_PAGE_COUNT") * 0x4000
         full_tiles = read_expected_chunks(ATLAS_DIR, "SKIRMISH_GROUND32_p*.bin", terrain_size)
         runtime_inc = ROOT / "Source" / "ASM" / "generated_runtime_map.inc"
-        expected = expected_composite_cache(
-            full_tiles,
-            read_equ(ROOT / "Source" / "ASM" / "generated_map.inc", "MAP0_W"),
-            read_equ(runtime_inc, "RUNTIME_VIEW_W"),
-            read_equ(runtime_inc, "RUNTIME_VIEW_H"),
-            read_equ(runtime_inc, "RUNTIME_LEFT_VIEW_W"),
-            read_equ(runtime_inc, "COMPOSITE_TILE_BYTES"),
-            read_equ(runtime_inc, "COMPOSITE_BG_PALETTE_SIZE"),
-            read_equ(runtime_inc, "COMPOSITE_BG_TILE_BASE"),
-        )
-        cache_bank_size = read_equ(runtime_inc, "COMPOSITE_CACHE_BANK_SIZE")
-        active_bank = emu.get_byte(emu.sym.get("CompositeDrawBank", 0)) if "CompositeDrawBank" in emu.sym else 0
-        actual_base = active_bank * cache_bank_size
-        actual = bytes(emu.ft.ram_g[actual_base: actual_base + len(expected)])
-        label = f"composite cache bank{active_bank} after Render_Frame"
+        try:
+            ring = read_equ(ROOT / "Source" / "ASM" / "generated_terrain.inc", "COMPOSITE_RING")
+        except ValueError:
+            ring = 0
+        if ring:
+            tile_bytes = read_equ(runtime_inc, "COMPOSITE_TILE_BYTES")
+            palette_size = read_equ(runtime_inc, "COMPOSITE_BG_PALETTE_SIZE")
+            pairs = composite_ring_offsets(
+                read_equ(ROOT / "Source" / "ASM" / "generated_map.inc", "MAP0_W"),
+                read_equ(runtime_inc, "RUNTIME_VIEW_W"),
+                read_equ(runtime_inc, "RUNTIME_VIEW_H"),
+                read_equ(runtime_inc, "COMPOSITE_RING_W"),
+                read_equ(runtime_inc, "COMPOSITE_RING_H"),
+                tile_bytes,
+                read_equ(runtime_inc, "COMPOSITE_BG_TILE_BASE"),
+            )
+            expected = full_tiles[:palette_size] + b"".join(full_tiles[s:s + tile_bytes] for s, _ in pairs)
+            actual = bytes(emu.ft.ram_g[:palette_size]) + b"".join(bytes(emu.ft.ram_g[d:d + tile_bytes]) for _, d in pairs)
+            actual_base = 0
+            label = f"composite ring cache ({len(pairs)} window slots) after Render_Frame"
+        else:
+            expected = expected_composite_cache(
+                full_tiles,
+                read_equ(ROOT / "Source" / "ASM" / "generated_map.inc", "MAP0_W"),
+                read_equ(runtime_inc, "RUNTIME_VIEW_W"),
+                read_equ(runtime_inc, "RUNTIME_VIEW_H"),
+                read_equ(runtime_inc, "RUNTIME_LEFT_VIEW_W"),
+                read_equ(runtime_inc, "COMPOSITE_TILE_BYTES"),
+                read_equ(runtime_inc, "COMPOSITE_BG_PALETTE_SIZE"),
+                read_equ(runtime_inc, "COMPOSITE_BG_TILE_BASE"),
+            )
+            cache_bank_size = read_equ(runtime_inc, "COMPOSITE_CACHE_BANK_SIZE")
+            active_bank = emu.get_byte(emu.sym.get("CompositeDrawBank", 0)) if "CompositeDrawBank" in emu.sym else 0
+            actual_base = active_bank * cache_bank_size
+            actual = bytes(emu.ft.ram_g[actual_base: actual_base + len(expected)])
+            label = f"composite cache bank{active_bank} after Render_Frame"
     else:
         terrain_size = read_equ(ROOT / "Source" / "ASM" / "generated_terrain.inc", "TERRAIN_ATLAS_SIZE")
         expected = read_expected_chunks(ATLAS_DIR, "SKIRMISH_GROUND32_p*.bin", terrain_size)

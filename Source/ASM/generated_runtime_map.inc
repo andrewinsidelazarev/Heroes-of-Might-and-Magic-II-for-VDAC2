@@ -47,19 +47,19 @@ RuntimeDL_UpdateTerrainSources:
                 OR   A
                 JR   Z, .bank0
 .bank1:
-                LD   HL, #C400
+                LD   HL, #4000
                 LD   (RuntimeDL_Handle0_PaletteSource), HL
-                LD   A, #03
+                LD   A, #04
                 LD   (RuntimeDL_Handle0_PaletteSource + 2), A
-                LD   HL, #0400
+                LD   HL, #8000
                 LD   (RuntimeDL_Handle0_BitmapSource), HL
                 LD   A, #04
                 LD   (RuntimeDL_Handle0_BitmapSource + 2), A
-                LD   HL, #C400
+                LD   HL, #4000
                 LD   (RuntimeDL_Handle1_PaletteSource), HL
-                LD   A, #03
+                LD   A, #04
                 LD   (RuntimeDL_Handle1_PaletteSource + 2), A
-                LD   HL, #0400
+                LD   HL, #8000
                 LD   (RuntimeDL_Handle1_BitmapSource), HL
                 LD   A, #06
                 LD   (RuntimeDL_Handle1_BitmapSource + 2), A
@@ -127,9 +127,11 @@ COMPOSITE_TILE_BYTES EQU 1024
 COMPOSITE_BG_PALETTE_SIZE EQU 512
 COMPOSITE_BG_TILE_BASE EQU #004000
 COMPOSITE_BG_PALETTED4444 EQU 1
-COMPOSITE_CACHE_BANKS EQU 2
-COMPOSITE_CACHE_BANK_SIZE EQU 246784
-COMPOSITE_CACHE_BANK1_RAMG EQU #03C400
+COMPOSITE_CACHE_BANKS EQU 1
+COMPOSITE_RING_W EQU 16
+COMPOSITE_RING_H EQU 16
+COMPOSITE_CACHE_BANK_SIZE EQU 278528
+COMPOSITE_CACHE_BANK1_RAMG EQU #044000
 MAP_TERRAIN_CELLS_PAGE EQU #8F
 MAP_TERRAIN_CELLS_ADDR EQU #0000
 OBJECT_VIEW_STRIDE EQU 23
@@ -137,7 +139,7 @@ OBJECT_VIEW_ENTRY_SIZE EQU 7
 WATER_CYCLE_INDEX EQU 231
 WATER_CYCLE_COUNT EQU 7
 WATER_CYCLE_BANK0_RAMG EQU #0001CE
-WATER_CYCLE_BANK1_RAMG EQU #03C5CE
+WATER_CYCLE_BANK1_RAMG EQU #0441CE
 WaterCycleOriginal:
                 DEFW #F27D, #F16C, #F04B, #F03A, #F05B, #F03A, #F04B
 
@@ -2269,9 +2271,9 @@ CompositeBank_SelectNext:
                 LD   (CompositeDrawBank), A
                 OR   A
                 JR   Z, .bank0
-                LD   HL, #C400
+                LD   HL, #4000
                 LD   (CompositeUploadOffsetLow), HL
-                LD   A, #03
+                LD   A, #04
                 LD   (CompositeUploadOffsetHigh), A
                 RET
 .bank0:        LD   HL, #0000
@@ -2294,50 +2296,63 @@ CompositeUpload_AddBankOffset:
                 RET
 
 CompositeTiles_UploadForScroll:
-                CALL CompositeBank_SelectNext
-                JR   CompositeTiles_UploadFull
                 LD   A, (RuntimeLastOriginX)
                 CP   #FF
-                JR   Z, CompositeTiles_UploadFull
+                JP   Z, CompositeTiles_UploadFull
+                LD   A, (ViewportOriginX)
+                LD   B, A
+                LD   A, (RuntimeLastOriginX)
+                CALL CompositeUpload_Delta
+                LD   (CompositeUpload_DeltaX), A
                 LD   A, (ViewportOriginY)
                 LD   B, A
                 LD   A, (RuntimeLastOriginY)
-                CP   B
-                JR   NZ, CompositeUpload_CheckY
-                LD   A, (ViewportOriginX)
-                LD   B, A
-                LD   A, (RuntimeLastOriginX)
-                CP   B
-                RET  Z
-                INC  A
-                CP   B
-                JR   Z, CompositeTiles_UploadRight
-                LD   A, (ViewportOriginX)
-                INC  A
-                LD   B, A
-                LD   A, (RuntimeLastOriginX)
-                CP   B
-                JP   Z, CompositeTiles_UploadLeft
-                JR   CompositeTiles_UploadFull
-CompositeUpload_CheckY:
-                LD   A, (ViewportOriginX)
-                LD   B, A
-                LD   A, (RuntimeLastOriginX)
-                CP   B
-                JR   NZ, CompositeTiles_UploadFull
-                LD   A, (ViewportOriginY)
-                LD   B, A
-                LD   A, (RuntimeLastOriginY)
-                INC  A
-                CP   B
+                CALL CompositeUpload_Delta
+                LD   (CompositeUpload_DeltaY), A
+                CP   3
+                JR   Z, CompositeTiles_UploadJump
+                LD   A, (CompositeUpload_DeltaX)
+                CP   3
+                JR   Z, CompositeTiles_UploadJump
+                CP   1
+                CALL Z, CompositeTiles_UploadRight
+                LD   A, (CompositeUpload_DeltaX)
+                CP   2
+                CALL Z, CompositeTiles_UploadLeft
+                LD   A, (CompositeUpload_DeltaY)
+                CP   1
                 JP   Z, CompositeTiles_UploadDown
-                LD   A, (ViewportOriginY)
-                INC  A
-                LD   B, A
-                LD   A, (RuntimeLastOriginY)
-                CP   B
+                CP   2
                 JP   Z, CompositeTiles_UploadUp
-                JR   CompositeTiles_UploadFull
+                RET
+
+CompositeTiles_UploadJump:
+                CALL Render_BlackFrame
+                JP   CompositeTiles_UploadFull
+
+; IN: A=прежний origin, B=новый. OUT: A=0 без сдвига, 1 = +1, 2 = -1, 3 = прыжок.
+CompositeUpload_Delta:
+                CP   B
+                JR   Z, .same
+                INC  A
+                CP   B
+                JR   Z, .plus
+                SUB  2
+                CP   B
+                JR   Z, .minus
+                LD   A, 3
+                RET
+.same:         XOR  A
+                RET
+.plus:         LD   A, 1
+                RET
+.minus:        LD   A, 2
+                RET
+
+CompositeUpload_DeltaX:
+                DEFB 0
+CompositeUpload_DeltaY:
+                DEFB 0
 
 CompositeTiles_UploadFull:
                 CALL CompositeUpload_UploadPalette
@@ -2355,9 +2370,9 @@ CompositeTiles_UploadFull:
 CompositeTiles_UploadRight:
                 LD   A, (ViewportOriginX)
                 ADD  A, 14
-                CP   36
+                CP   37
                 JR   C, .store_x
-                LD   A, 35
+                LD   A, 36
 .store_x:      LD   (CompositeUpload_StartX), A
                 LD   A, (ViewportOriginY)
                 LD   (CompositeUpload_StartY), A
@@ -2385,9 +2400,9 @@ CompositeTiles_UploadDown:
                 LD   (CompositeUpload_StartX), A
                 LD   A, (ViewportOriginY)
                 ADD  A, 14
-                CP   36
+                CP   37
                 JR   C, .store_y
-                LD   A, 35
+                LD   A, 36
 .store_y:      LD   (CompositeUpload_StartY), A
                 LD   A, 15
                 LD   (CompositeUpload_RectW), A

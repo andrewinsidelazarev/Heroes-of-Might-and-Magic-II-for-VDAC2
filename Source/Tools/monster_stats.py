@@ -16,11 +16,12 @@ attack, defense, dmgMin, dmgMax, hpLo, hpHi, speed, shots, strLo, strHi). ФУН
 Страница GLOBAL_DATA_PAGE #91; читает резидентный MonsterStats_Read (B=id → MonsterStatBuf 10Б).
 """
 import math
+import os
 import re
 import sys
 from pathlib import Path
 
-OPENHMM2 = Path(r"C:/Users/Администратор/Desktop/OpenHMM2")
+OPENHMM2 = Path(os.environ.get("OPENHMM2", r"C:/Users/Администратор/Desktop/OpenHMM2"))
 SRC = OPENHMM2 / "src/fheroes2/monster/monster_info.cpp"
 HDR = OPENHMM2 / "src/fheroes2/monster/monster.h"
 OUT = Path(__file__).resolve().parents[2] / "Source" / "ASM" / "generated_monsters.inc"

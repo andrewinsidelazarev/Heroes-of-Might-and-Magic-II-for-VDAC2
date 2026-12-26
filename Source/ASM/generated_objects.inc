@@ -1,8 +1,8 @@
 ; Сгенерировано Source/Tools/viewport_pack.py
 
-OBJECT_ATLAS_RAMG       EQU #079000
-OBJECT_PALETTE_RAMG     EQU #079000
-OBJECT_OPAQUE_PALETTE_RAMG EQU #079200
+OBJECT_ATLAS_RAMG       EQU #044000
+OBJECT_PALETTE_RAMG     EQU #044000
+OBJECT_OPAQUE_PALETTE_RAMG EQU #044200
 OBJECT_PALETTE_SIZE     EQU 512
 OBJECT_OPAQUE_PALETTE_SIZE EQU 512
 OBJECT_ATLAS_PAGE_BASE  EQU #07
@@ -18,7 +18,7 @@ HERO_ANIM_COUNT         EQU 8          ; кадров/направление
 HERO_DIR_COUNT          EQU 5          ; направлений
 HERO_BUF_A_RAMG         EQU #0F6E00
 HERO_BUF_B_RAMG         EQU #0F81D4
-SORC_SPRITE_RAMG        EQU #0B32F4
+SORC_SPRITE_RAMG        EQU #07E2F4
 SORC_SPRITE_W           EQU 32
 SORC_SPRITE_H           EQU 50
 SORC_SPRITE_OX          EQU 0
@@ -44,8 +44,8 @@ CURSOR_BATTLE_FLY_INDEX EQU 38
 CURSOR_TABLE_ENTRY_SIZE EQU 12
 UI_BORDER_W             EQU 640
 UI_BORDER_H             EQU 480
-UI_RADAR_RAMG           EQU #0DB780
-UI_RADAR_PALETTE_RAMG   EQU #0E0880
+UI_RADAR_RAMG           EQU #0A6780
+UI_RADAR_PALETTE_RAMG   EQU #0AB880
 UI_RADAR_W              EQU 144
 UI_RADAR_H              EQU 144
 UI_RADAR_STRIDE         EQU 144
@@ -69,7 +69,7 @@ UI_STATUS_W             EQU 144
 UI_STATUS_H             EQU 72
 ROUTE_SPRITE_COUNT      EQU 145
 ROUTE_PALETTE_RAMG      EQU OBJECT_PALETTE_RAMG
-ROUTE_RED_PALETTE_RAMG  EQU #0B253C
+ROUTE_RED_PALETTE_RAMG  EQU #07D53C
 ROUTE_TABLE_PAGE        EQU #8E
 ROUTE_TABLE_ADDR        EQU #0000
 ROUTE_TABLE_ENTRY_SIZE  EQU 12
@@ -220,110 +220,110 @@ CursorSpriteTable:
 MINIMAP_MAP_W           EQU 36
 MINIMAP_MAP_H           EQU 36
 
-UI_STONBACK_RAMG        EQU #0D5BD8
+UI_STONBACK_RAMG        EQU #0A0BD8
 UI_STONBACK_W           EQU 144
 UI_STONBACK_H           EQU 72
 UI_STONBACK_STRIDE      EQU 144
-UI_RESSMALL_RAMG        EQU #0D8458
+UI_RESSMALL_RAMG        EQU #0A3458
 UI_RESSMALL_W           EQU 133
 UI_RESSMALL_H           EQU 56
 UI_RESSMALL_STRIDE      EQU 133
-UI_SUNMOON_RAMG         EQU #0DA170
+UI_SUNMOON_RAMG         EQU #0A5170
 UI_SUNMOON_W            EQU 144
 UI_SUNMOON_H            EQU 25
 UI_SUNMOON_STRIDE       EQU 144
-UI_LBL_MONTH_RAMG       EQU #0C94E8
+UI_LBL_MONTH_RAMG       EQU #0944E8
 UI_LBL_MONTH_W          EQU 45
 UI_LBL_MONTH_H          EQU 10
 UI_LBL_MONTH_STRIDE     EQU 45
-UI_LBL_WEEK_RAMG       EQU #0C96AC
+UI_LBL_WEEK_RAMG       EQU #0946AC
 UI_LBL_WEEK_W          EQU 39
 UI_LBL_WEEK_H          EQU 10
 UI_LBL_WEEK_STRIDE     EQU 39
-UI_LBL_DAY_RAMG       EQU #0C9834
+UI_LBL_DAY_RAMG       EQU #094834
 UI_LBL_DAY_W          EQU 28
 UI_LBL_DAY_H          EQU 12
 UI_LBL_DAY_STRIDE     EQU 28
 UI_ARMY_COUNT           EQU 2
-UI_ARMY0_RAMG           EQU #0DAF80
+UI_ARMY0_RAMG           EQU #0A5F80
 UI_ARMY0_W              EQU 32
 UI_ARMY0_H              EQU 32
 UI_ARMY0_STRIDE         EQU 32
 UI_ARMY0_COUNT          EQU 40
-UI_ARMY1_RAMG           EQU #0DB380
+UI_ARMY1_RAMG           EQU #0A6380
 UI_ARMY1_W              EQU 32
 UI_ARMY1_H              EQU 32
 UI_ARMY1_STRIDE         EQU 32
 UI_ARMY1_COUNT          EQU 4
-UI_PORTXTRA_RAMG        EQU #0C9D84
+UI_PORTXTRA_RAMG        EQU #094D84
 UI_PORTXTRA_W           EQU 46
 UI_PORTXTRA_H           EQU 22
 UI_PORTXTRA_STRIDE      EQU 46
-UI_MOBILITY_RAMG        EQU #0CA178
+UI_MOBILITY_RAMG        EQU #095178
 UI_MOBILITY_W           EQU 7
 UI_MOBILITY_H           EQU 22
 UI_MOBILITY_STRIDE      EQU 7
 UI_MOBILITY_FRAMES      EQU 26
 MobilityFrameTable:
-                DEFB #78, #A1, #0C
-                DEFB #14, #A2, #0C
-                DEFB #B0, #A2, #0C
-                DEFB #4C, #A3, #0C
-                DEFB #E8, #A3, #0C
-                DEFB #84, #A4, #0C
-                DEFB #20, #A5, #0C
-                DEFB #BC, #A5, #0C
-                DEFB #58, #A6, #0C
-                DEFB #F4, #A6, #0C
-                DEFB #90, #A7, #0C
-                DEFB #2C, #A8, #0C
-                DEFB #C8, #A8, #0C
-                DEFB #64, #A9, #0C
-                DEFB #00, #AA, #0C
-                DEFB #9C, #AA, #0C
-                DEFB #38, #AB, #0C
-                DEFB #D4, #AB, #0C
-                DEFB #70, #AC, #0C
-                DEFB #0C, #AD, #0C
-                DEFB #A8, #AD, #0C
-                DEFB #44, #AE, #0C
-                DEFB #E0, #AE, #0C
-                DEFB #7C, #AF, #0C
-                DEFB #18, #B0, #0C
-                DEFB #B4, #B0, #0C
-UI_MANA_RAMG            EQU #0CB150
+                DEFB #78, #51, #09
+                DEFB #14, #52, #09
+                DEFB #B0, #52, #09
+                DEFB #4C, #53, #09
+                DEFB #E8, #53, #09
+                DEFB #84, #54, #09
+                DEFB #20, #55, #09
+                DEFB #BC, #55, #09
+                DEFB #58, #56, #09
+                DEFB #F4, #56, #09
+                DEFB #90, #57, #09
+                DEFB #2C, #58, #09
+                DEFB #C8, #58, #09
+                DEFB #64, #59, #09
+                DEFB #00, #5A, #09
+                DEFB #9C, #5A, #09
+                DEFB #38, #5B, #09
+                DEFB #D4, #5B, #09
+                DEFB #70, #5C, #09
+                DEFB #0C, #5D, #09
+                DEFB #A8, #5D, #09
+                DEFB #44, #5E, #09
+                DEFB #E0, #5E, #09
+                DEFB #7C, #5F, #09
+                DEFB #18, #60, #09
+                DEFB #B4, #60, #09
+UI_MANA_RAMG            EQU #096150
 UI_MANA_W               EQU 7
 UI_MANA_H               EQU 22
 UI_MANA_STRIDE          EQU 7
 UI_MANA_FRAMES          EQU 26
 ManaFrameTable:
-                DEFB #50, #B1, #0C
-                DEFB #EC, #B1, #0C
-                DEFB #88, #B2, #0C
-                DEFB #24, #B3, #0C
-                DEFB #C0, #B3, #0C
-                DEFB #5C, #B4, #0C
-                DEFB #F8, #B4, #0C
-                DEFB #94, #B5, #0C
-                DEFB #30, #B6, #0C
-                DEFB #CC, #B6, #0C
-                DEFB #68, #B7, #0C
-                DEFB #04, #B8, #0C
-                DEFB #A0, #B8, #0C
-                DEFB #3C, #B9, #0C
-                DEFB #D8, #B9, #0C
-                DEFB #74, #BA, #0C
-                DEFB #10, #BB, #0C
-                DEFB #AC, #BB, #0C
-                DEFB #48, #BC, #0C
-                DEFB #E4, #BC, #0C
-                DEFB #80, #BD, #0C
-                DEFB #1C, #BE, #0C
-                DEFB #B8, #BE, #0C
-                DEFB #54, #BF, #0C
-                DEFB #F0, #BF, #0C
-                DEFB #8C, #C0, #0C
-UI_MINIPORT_RAMG        EQU #0CC128
+                DEFB #50, #61, #09
+                DEFB #EC, #61, #09
+                DEFB #88, #62, #09
+                DEFB #24, #63, #09
+                DEFB #C0, #63, #09
+                DEFB #5C, #64, #09
+                DEFB #F8, #64, #09
+                DEFB #94, #65, #09
+                DEFB #30, #66, #09
+                DEFB #CC, #66, #09
+                DEFB #68, #67, #09
+                DEFB #04, #68, #09
+                DEFB #A0, #68, #09
+                DEFB #3C, #69, #09
+                DEFB #D8, #69, #09
+                DEFB #74, #6A, #09
+                DEFB #10, #6B, #09
+                DEFB #AC, #6B, #09
+                DEFB #48, #6C, #09
+                DEFB #E4, #6C, #09
+                DEFB #80, #6D, #09
+                DEFB #1C, #6E, #09
+                DEFB #B8, #6E, #09
+                DEFB #54, #6F, #09
+                DEFB #F0, #6F, #09
+                DEFB #8C, #70, #09
+UI_MINIPORT_RAMG        EQU #097128
 UI_MINIPORT_W           EQU 30
 UI_MINIPORT_H           EQU 22
 UI_MINIPORT_STRIDE      EQU 30
@@ -331,74 +331,74 @@ UI_MINIPORT_FRAMES      EQU 60
 
 DIGIT_ENTRY             EQU 5
 DigitTable:
-                DEFB #F4, #92, #0C, 5, 10
-                DEFB #28, #93, #0C, 3, 10
-                DEFB #48, #93, #0C, 5, 10
-                DEFB #7C, #93, #0C, 5, 10
-                DEFB #B0, #93, #0C, 5, 10
-                DEFB #E4, #93, #0C, 5, 10
-                DEFB #18, #94, #0C, 5, 10
-                DEFB #4C, #94, #0C, 5, 10
-                DEFB #80, #94, #0C, 5, 10
-                DEFB #B4, #94, #0C, 5, 10
-RESOURCE_PANEL_RAMG     EQU #0C9984
+                DEFB #F4, #42, #09, 5, 10
+                DEFB #28, #43, #09, 3, 10
+                DEFB #48, #43, #09, 5, 10
+                DEFB #7C, #43, #09, 5, 10
+                DEFB #B0, #43, #09, 5, 10
+                DEFB #E4, #43, #09, 5, 10
+                DEFB #18, #44, #09, 5, 10
+                DEFB #4C, #44, #09, 5, 10
+                DEFB #80, #44, #09, 5, 10
+                DEFB #B4, #44, #09, 5, 10
+RESOURCE_PANEL_RAMG     EQU #094984
 
 AdventureUI_DL:
                 DEFB #00, #00, #00, #1B, #00, #03, #40, #1C, #FF, #FF, #FF, #04, #FF, #00, #00, #10
                 DEFB #03, #00, #00, #05, #00, #00, #00, #06, #A0, #00, #00, #15, #00, #00, #00, #16
                 DEFB #00, #00, #00, #17, #00, #00, #00, #18, #A0, #00, #00, #19, #00, #00, #00, #1A
-                DEFB #00, #00, #00, #2B, #00, #00, #00, #2C, #14, #00, #00, #0B, #00, #92, #07, #2A
-                DEFB #00, #00, #00, #28, #00, #00, #00, #29, #01, #00, #00, #1F, #74, #3F, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #9A, #11, #00, #58, #74, #3F, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #9A, #91, #99, #5B, #74, #48, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #CD, #14, #00, #58, #74, #48, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #CD, #94, #99, #5B, #74, #51, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #00, #18, #00, #58, #74, #51, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #00, #98, #99, #5B, #74, #5A, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #33, #1B, #00, #58, #74, #5A, #0B, #01
-                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #33, #9B, #99, #5B, #74, #63, #0B, #01
+                DEFB #00, #00, #00, #2B, #00, #00, #00, #2C, #14, #00, #00, #0B, #00, #42, #04, #2A
+                DEFB #00, #00, #00, #28, #00, #00, #00, #29, #01, #00, #00, #1F, #74, #EF, #07, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #9A, #11, #00, #58, #74, #EF, #07, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #9A, #91, #99, #5B, #74, #F8, #07, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #CD, #14, #00, #58, #74, #F8, #07, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #CD, #94, #99, #5B, #74, #01, #08, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #00, #18, #00, #58, #74, #01, #08, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #00, #98, #99, #5B, #74, #0A, #08, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #33, #1B, #00, #58, #74, #0A, #08, #01
+                DEFB #20, #90, #78, #07, #34, #E8, #00, #08, #33, #9B, #99, #5B, #74, #13, #08, #01
                 DEFB #48, #20, #79, #07, #74, #CE, #01, #08, #33, #27, #00, #58, #00, #00, #00, #21
-                DEFB #00, #90, #07, #2A, #01, #00, #00, #1F, #00, #00, #00, #21, #08, #00, #00, #0B
-                DEFB #80, #08, #0E, #2A, #80, #B7, #0D, #01, #90, #20, #79, #07, #E7, #CE, #01, #08
+                DEFB #00, #40, #04, #2A, #01, #00, #00, #1F, #00, #00, #00, #21, #08, #00, #00, #0B
+                DEFB #80, #B8, #0A, #2A, #80, #67, #0A, #01, #90, #20, #79, #07, #E7, #CE, #01, #08
                 DEFB #01, #00, #00, #1F, #9A, #01, #00, #58, #00, #00, #00, #21, #14, #00, #00, #0B
-                DEFB #00, #92, #07, #2A, #01, #00, #00, #1F, #00, #00, #00, #28, #00, #00, #00, #29
-                DEFB #F4, #8B, #0B, #01, #10, #82, #79, #07, #1A, #6A, #02, #08, #00, #00, #00, #40
-                DEFB #04, #98, #0B, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #00, #80, #A6, #49
-                DEFB #64, #98, #0B, #01, #10, #30, #78, #07, #1A, #4E, #00, #08, #00, #00, #F3, #49
-                DEFB #E4, #99, #0B, #01, #10, #40, #78, #07, #1A, #68, #00, #08, #00, #80, #26, #4B
-                DEFB #E4, #9B, #0B, #01, #10, #32, #78, #07, #1A, #50, #00, #08, #00, #00, #C0, #4C
-                DEFB #74, #9D, #0B, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #00, #00, #00, #4E
-                DEFB #D4, #9D, #0B, #01, #10, #7E, #7A, #07, #1A, #FE, #03, #08, #00, #00, #4D, #4E
-                DEFB #C4, #B1, #0B, #01, #10, #46, #78, #07, #1A, #70, #00, #08, #00, #00, #40, #5E
-                DEFB #F4, #B3, #0B, #01, #EF, #20, #78, #07, #7F, #35, #00, #08, #9A, #01, #00, #40
-                DEFB #E4, #C2, #0B, #01, #20, #20, #78, #07, #34, #34, #00, #08, #80, #19, #00, #40
-                DEFB #E4, #C4, #0B, #01, #7D, #20, #78, #07, #C8, #34, #00, #08, #B3, #1C, #00, #40
-                DEFB #B4, #CC, #0B, #01, #04, #20, #78, #07, #07, #34, #00, #08, #33, #29, #00, #40
-                DEFB #F4, #CC, #0B, #01, #30, #20, #78, #07, #4D, #34, #00, #08, #9A, #29, #00, #40
-                DEFB #F4, #CF, #0B, #01, #EF, #20, #78, #07, #7F, #35, #00, #08, #9A, #01, #33, #57
-                DEFB #E4, #DE, #0B, #01, #20, #20, #78, #07, #34, #34, #00, #08, #80, #19, #33, #57
-                DEFB #E4, #E0, #0B, #01, #32, #20, #78, #07, #50, #34, #00, #08, #B3, #1C, #33, #57
-                DEFB #04, #E4, #0B, #01, #20, #20, #78, #07, #34, #34, #00, #08, #B3, #21, #33, #57
-                DEFB #04, #E6, #0B, #01, #2B, #20, #78, #07, #45, #34, #00, #08, #E6, #24, #33, #57
-                DEFB #B4, #E8, #0B, #01, #08, #20, #78, #07, #0D, #34, #00, #08, #33, #29, #33, #57
-                DEFB #34, #E9, #0B, #01, #2C, #20, #78, #07, #47, #34, #00, #08, #00, #2A, #33, #57
-                DEFB #F4, #EB, #0B, #01, #EF, #20, #78, #07, #7F, #35, #00, #08, #9A, #01, #33, #5F
-                DEFB #E4, #FA, #0B, #01, #20, #20, #78, #07, #34, #34, #00, #08, #80, #19, #33, #5F
-                DEFB #E4, #FC, #0B, #01, #32, #20, #78, #07, #50, #34, #00, #08, #B3, #1C, #33, #5F
-                DEFB #04, #00, #0C, #01, #20, #20, #78, #07, #34, #34, #00, #08, #B3, #21, #33, #5F
-                DEFB #04, #02, #0C, #01, #2B, #20, #78, #07, #45, #34, #00, #08, #E6, #24, #33, #5F
-                DEFB #B4, #04, #0C, #01, #04, #20, #78, #07, #07, #34, #00, #08, #33, #29, #33, #5F
-                DEFB #F4, #04, #0C, #01, #30, #20, #78, #07, #4D, #34, #00, #08, #9A, #29, #33, #5F
-                DEFB #F4, #07, #0C, #01, #10, #82, #79, #07, #1A, #6A, #02, #08, #66, #2E, #00, #40
-                DEFB #04, #14, #0C, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #66, #AE, #A6, #49
-                DEFB #64, #14, #0C, #01, #10, #30, #78, #07, #1A, #4E, #00, #08, #66, #2E, #F3, #49
-                DEFB #E4, #15, #0C, #01, #10, #40, #78, #07, #1A, #68, #00, #08, #66, #AE, #26, #4B
-                DEFB #E4, #17, #0C, #01, #10, #32, #78, #07, #1A, #50, #00, #08, #66, #2E, #C0, #4C
-                DEFB #74, #19, #0C, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #66, #2E, #00, #4E
-                DEFB #D4, #19, #0C, #01, #10, #7E, #7A, #07, #1A, #FE, #03, #08, #66, #2E, #4D, #4E
-                DEFB #C4, #2D, #0C, #01, #10, #46, #78, #07, #1A, #70, #00, #08, #66, #2E, #40, #5E
-                DEFB #F4, #2F, #0C, #01, #10, #20, #79, #07, #1A, #CE, #01, #08, #00, #10, #00, #58
-                DEFB #F4, #38, #0C, #01, #10, #20, #79, #07, #1A, #CE, #01, #08, #66, #1E, #00, #58
+                DEFB #00, #42, #04, #2A, #01, #00, #00, #1F, #00, #00, #00, #28, #00, #00, #00, #29
+                DEFB #F4, #3B, #08, #01, #10, #82, #79, #07, #1A, #6A, #02, #08, #00, #00, #00, #40
+                DEFB #04, #48, #08, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #00, #80, #A6, #49
+                DEFB #64, #48, #08, #01, #10, #30, #78, #07, #1A, #4E, #00, #08, #00, #00, #F3, #49
+                DEFB #E4, #49, #08, #01, #10, #40, #78, #07, #1A, #68, #00, #08, #00, #80, #26, #4B
+                DEFB #E4, #4B, #08, #01, #10, #32, #78, #07, #1A, #50, #00, #08, #00, #00, #C0, #4C
+                DEFB #74, #4D, #08, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #00, #00, #00, #4E
+                DEFB #D4, #4D, #08, #01, #10, #7E, #7A, #07, #1A, #FE, #03, #08, #00, #00, #4D, #4E
+                DEFB #C4, #61, #08, #01, #10, #46, #78, #07, #1A, #70, #00, #08, #00, #00, #40, #5E
+                DEFB #F4, #63, #08, #01, #EF, #20, #78, #07, #7F, #35, #00, #08, #9A, #01, #00, #40
+                DEFB #E4, #72, #08, #01, #20, #20, #78, #07, #34, #34, #00, #08, #80, #19, #00, #40
+                DEFB #E4, #74, #08, #01, #7D, #20, #78, #07, #C8, #34, #00, #08, #B3, #1C, #00, #40
+                DEFB #B4, #7C, #08, #01, #04, #20, #78, #07, #07, #34, #00, #08, #33, #29, #00, #40
+                DEFB #F4, #7C, #08, #01, #30, #20, #78, #07, #4D, #34, #00, #08, #9A, #29, #00, #40
+                DEFB #F4, #7F, #08, #01, #EF, #20, #78, #07, #7F, #35, #00, #08, #9A, #01, #33, #57
+                DEFB #E4, #8E, #08, #01, #20, #20, #78, #07, #34, #34, #00, #08, #80, #19, #33, #57
+                DEFB #E4, #90, #08, #01, #32, #20, #78, #07, #50, #34, #00, #08, #B3, #1C, #33, #57
+                DEFB #04, #94, #08, #01, #20, #20, #78, #07, #34, #34, #00, #08, #B3, #21, #33, #57
+                DEFB #04, #96, #08, #01, #2B, #20, #78, #07, #45, #34, #00, #08, #E6, #24, #33, #57
+                DEFB #B4, #98, #08, #01, #08, #20, #78, #07, #0D, #34, #00, #08, #33, #29, #33, #57
+                DEFB #34, #99, #08, #01, #2C, #20, #78, #07, #47, #34, #00, #08, #00, #2A, #33, #57
+                DEFB #F4, #9B, #08, #01, #EF, #20, #78, #07, #7F, #35, #00, #08, #9A, #01, #33, #5F
+                DEFB #E4, #AA, #08, #01, #20, #20, #78, #07, #34, #34, #00, #08, #80, #19, #33, #5F
+                DEFB #E4, #AC, #08, #01, #32, #20, #78, #07, #50, #34, #00, #08, #B3, #1C, #33, #5F
+                DEFB #04, #B0, #08, #01, #20, #20, #78, #07, #34, #34, #00, #08, #B3, #21, #33, #5F
+                DEFB #04, #B2, #08, #01, #2B, #20, #78, #07, #45, #34, #00, #08, #E6, #24, #33, #5F
+                DEFB #B4, #B4, #08, #01, #04, #20, #78, #07, #07, #34, #00, #08, #33, #29, #33, #5F
+                DEFB #F4, #B4, #08, #01, #30, #20, #78, #07, #4D, #34, #00, #08, #9A, #29, #33, #5F
+                DEFB #F4, #B7, #08, #01, #10, #82, #79, #07, #1A, #6A, #02, #08, #66, #2E, #00, #40
+                DEFB #04, #C4, #08, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #66, #AE, #A6, #49
+                DEFB #64, #C4, #08, #01, #10, #30, #78, #07, #1A, #4E, #00, #08, #66, #2E, #F3, #49
+                DEFB #E4, #C5, #08, #01, #10, #40, #78, #07, #1A, #68, #00, #08, #66, #AE, #26, #4B
+                DEFB #E4, #C7, #08, #01, #10, #32, #78, #07, #1A, #50, #00, #08, #66, #2E, #C0, #4C
+                DEFB #74, #C9, #08, #01, #10, #0C, #78, #07, #1A, #14, #00, #08, #66, #2E, #00, #4E
+                DEFB #D4, #C9, #08, #01, #10, #7E, #7A, #07, #1A, #FE, #03, #08, #66, #2E, #4D, #4E
+                DEFB #C4, #DD, #08, #01, #10, #46, #78, #07, #1A, #70, #00, #08, #66, #2E, #40, #5E
+                DEFB #F4, #DF, #08, #01, #10, #20, #79, #07, #1A, #CE, #01, #08, #00, #10, #00, #58
+                DEFB #F4, #E8, #08, #01, #10, #20, #79, #07, #1A, #CE, #01, #08, #66, #1E, #00, #58
                 DEFB #00, #00, #00, #21, #00, #00, #00, #28, #00, #00, #00, #29
 AdventureUI_DL_SIZE EQU 892
 UIADV_ICONSDYN_RAMG     EQU #0FE450   ; мини-DL динамики списка (замок+маркер)
@@ -425,42 +425,42 @@ UIADV_SUNMOON_H         EQU 25
                 DEFW UI_BtnNormal_6_DL
                 DEFW UI_BtnNormal_7_DL
 UI_BtnNormal_0_DL:
-                FT_BITMAP_SOURCE #0C41F4
+                FT_BITMAP_SOURCE #08F1F4
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 12288, 8192
 UI_BtnNormal_1_DL:
-                FT_BITMAP_SOURCE #0C4C14
+                FT_BITMAP_SOURCE #08FC14
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 13210, 8192
 UI_BtnNormal_2_DL:
-                FT_BITMAP_SOURCE #0C5634
+                FT_BITMAP_SOURCE #090634
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 14131, 8192
 UI_BtnNormal_3_DL:
-                FT_BITMAP_SOURCE #0C6054
+                FT_BITMAP_SOURCE #091054
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 15053, 8192
 UI_BtnNormal_4_DL:
-                FT_BITMAP_SOURCE #0C6A74
+                FT_BITMAP_SOURCE #091A74
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 12288, 9114
 UI_BtnNormal_5_DL:
-                FT_BITMAP_SOURCE #0C7494
+                FT_BITMAP_SOURCE #092494
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 13210, 9114
 UI_BtnNormal_6_DL:
-                FT_BITMAP_SOURCE #0C7EB4
+                FT_BITMAP_SOURCE #092EB4
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 14131, 9114
 UI_BtnNormal_7_DL:
-                FT_BITMAP_SOURCE #0C88D4
+                FT_BITMAP_SOURCE #0938D4
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 15053, 9114
@@ -475,42 +475,42 @@ UI_BtnNormal_7_DL:
                 DEFW UI_BtnPressed_6_DL
                 DEFW UI_BtnPressed_7_DL
 UI_BtnPressed_0_DL:
-                FT_BITMAP_SOURCE #0C4704
+                FT_BITMAP_SOURCE #08F704
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 12288, 8192
 UI_BtnPressed_1_DL:
-                FT_BITMAP_SOURCE #0C5124
+                FT_BITMAP_SOURCE #090124
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 13210, 8192
 UI_BtnPressed_2_DL:
-                FT_BITMAP_SOURCE #0C5B44
+                FT_BITMAP_SOURCE #090B44
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 14131, 8192
 UI_BtnPressed_3_DL:
-                FT_BITMAP_SOURCE #0C6564
+                FT_BITMAP_SOURCE #091564
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 15053, 8192
 UI_BtnPressed_4_DL:
-                FT_BITMAP_SOURCE #0C6F84
+                FT_BITMAP_SOURCE #091F84
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 12288, 9114
 UI_BtnPressed_5_DL:
-                FT_BITMAP_SOURCE #0C79A4
+                FT_BITMAP_SOURCE #0929A4
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 13210, 9114
 UI_BtnPressed_6_DL:
-                FT_BITMAP_SOURCE #0C83C4
+                FT_BITMAP_SOURCE #0933C4
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 14131, 9114
 UI_BtnPressed_7_DL:
-                FT_BITMAP_SOURCE #0C8DE4
+                FT_BITMAP_SOURCE #093DE4
                 FT_BITMAP_LAYOUT FT_PALETTED4444, 36, 36
                 FT_BITMAP_SIZE FT_NEAREST, FT_BORDER, FT_BORDER, 58, 58
                 FT_VERTEX2F 15053, 9114
@@ -521,9 +521,9 @@ Objects_Upload:
                 LD   (.RestorePage), A
                 LD   A, #72
                 LD   (.CurPage), A
-                LD   A, #07
+                LD   A, #04
                 LD   (.DHi), A
-                LD   HL, #9000
+                LD   HL, #4000
                 LD   (.DLo), HL
                 LD   A, 27
                 LD   (.Remain), A

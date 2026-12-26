@@ -77,44 +77,14 @@ Game_Init:
             ENDIF
                 RET
 
-; --- Стрим битмапов карты adventure (террейн/объекты/вьюпорты) с SD в их Z80-страницы ---
-; Балласт ~2.2МБ (раньше пёкся в SPG) вынесен в HMM2ADV.PAK. Грузим на входе в adventure
-; (ДО Background_Upload, который читает страницы #20-8F). MapStreamTable: на запись
-; (страница, число секторов); читаем ПОДРЯД — PAK уложен посекторно, позиция сама встаёт
-; на следующий блок. Имя — общий MenuNameBuf (slot1; raw_pak ремапит slot2). Loader_ReadSectors
-; сам гоняет SP в slot1-стек и восстанавливает slot2/3 → между записями страницы/таблица целы.
+; --- Страницы карты adventure (террейн/объекты/вьюпорты) в Z80-ОЗУ ---
+; Код в оверлее #90 (map_stream_ovl.asm): с SD из HMM2MAP.PAK читаются только
+; страницы, которых нет в ОЗУ (SPG уже содержит карту; кэш итога боя помечает
+; занятые им #20..#53). Вызывать ДО Background_Upload/Objects_Upload.
 Adventure_LoadMap:
-                LD   HL, MapPakName
-                LD   DE, MenuNameBuf
-                LD   BC, 13
-                LDIR
-                CALL Loader_Init
-                CALL Loader_Mount
-                RET  NC
-                LD   HL, MenuNameBuf
-                CALL Loader_OpenFile
-                RET  NC
-                LD   C, RAWPAK_BUF_PAGE             ; пропустить header+каталог в buffer-page
-                LD   HL, 0
-                LD   B, MAP_BODY_SECTOR
-                CALL Loader_ReadSectors
-                LD   HL, MapStreamTable
-.loop:          LD   C, (HL)                        ; страница назначения
-                INC  HL
-                LD   B, (HL)                        ; число секторов (=32, полная страница)
-                INC  HL
-                PUSH HL                             ; raw_pak КЛОБЕРИТ HL/BC/A/IX → указатель в стек
-                LD   HL, 0
-                CALL Loader_ReadSectors             ; B секторов с SD → страница C, офсет 0
-                POP  HL                             ; вернуть указатель таблицы
-                PUSH HL                             ; HL < конец таблицы?
-                LD   DE, MapStreamTable + MAP_STREAM_COUNT * 2
-                OR   A
-                SBC  HL, DE
-                POP  HL
-                JR   C, .loop                       ; ещё есть записи
-                RET
-                include "generated_map_stream.inc"
+                LD   B, HMM2_RESULT_CACHE_PAGE
+                LD   HL, MapLoad_Run
+                JP   Scene_RunOvl
 
 ; Вход в adventure-сцену: загрузка карты в RAM_G + инициализация состояния.
 ; Вызывается из Menu_Update по клику New Game (ленивая загрузка карты).
@@ -127,6 +97,8 @@ Adventure_Enter:
                 CALL UIAdv_Upload                 ; UIADV-блок (DL рамки + LOCATORS/SUNMOON/SCROLL);
                                                   ; хвост RAM_G ≥#0F8000 клоберится городом →
                                                   ; залив на КАЖДОМ входе (первый и re-enter)
+                XOR  A
+                LD   (FogCacheValid), A           ; вход на карту: блок тумана собрать заново
                 LD   A, GAME_MODE_ADVENTURE
                 LD   (GameMode), A
                 LD   A, (AdvReenter)              ; ВОЗВРАТ из боя/города: НЕ сбрасывать героя/
@@ -142,12 +114,14 @@ Adventure_Enter:
                 LD   (ViewportOriginY), A
                 LD   HL, 5 * 32
                 LD   (ViewportPixelY), HL
-                LD   HL, 320
-                LD   (CursorPixelX), HL
-                LD   HL, 224
-                LD   (CursorPixelY), HL
-                CALL Cursor_UpdateTileFromPixel
                 CALL Hero_InitPosition
+                LD   HL, FogExplored              ; новая игра: весь мир снова под туманом
+                LD   DE, FogExplored + 1
+                LD   BC, (MAP0_W * MAP0_W + 7) / 8 - 1
+                LD   (HL), 0
+                LDIR
+                LD   HL, #FFFF
+                LD   (FogRevealPos), HL           ; раскрыть вокруг героя в первом кадре
                 LD   A, HERO_MOVE_TILES_MAX     ; полный дневной запас хода
                 LD   (HeroMovePoints), A
                 LD   HL, 1                       ; день 1
@@ -170,12 +144,18 @@ Adventure_Enter:
                 JR   Z, .army_defaults           ; боя до первого города: безопасный дефолт
 .army_ready:    XOR  A
                 LD   (AdvReenter), A
+                CALL Minimap_RepaintExplored     ; радар перезалит Objects_Upload — вернуть разведанное
                 CALL Resources_BuildPanelDL      ; собрать DL панели в RAM_G (по StatusState)
                 CALL SorcHero_LoadCache          ; ★кэш Sorc + разрешение исхода Sorc-боя (BattleVsSorc)
                 XOR  A
                 LD   (CursorMoveCooldown), A
                 LD   (CursorSpriteIndex), A
-                CALL Cursor_StoreMousePos
+                ; Курсор общий для всех экранов (как SDL-курсор оригинала): курсор карты
+                ; сразу ставится в позицию глобальной мыши, а не в прежнюю/стартовую точку.
+                CALL Input_MouseResync           ; движение мыши за время загрузки не применять
+                LD   HL, #FFFF
+                LD   (CursorLastMouseX), HL      ; заведомо «мышь сдвинулась»
+                CALL Cursor_UpdateFromMouse      ; CursorPixel = мышь (клэмп), тайл под курсором
                 ; Клик по New Game ещё «зажат»: погасить его для adventure, чтобы
                 ; не превратился в команду движения героя до следующего нажатия.
                 LD   A, 1
@@ -188,7 +168,9 @@ Adventure_Enter:
                 CALL HeroAnim_Upload              ; старт: кадр HORIZ(dir2,f0) в буфер + SOURCE (стример)
                 LD   A, 2                         ; текущее направление = HORIZ
                 LD   (HeroCurrentDir), A
-                RET
+                ; Появление карты (game_startgame.cpp:759, после замка :376, после боя
+                ; battle_interface.cpp:1534 → interface_base.cpp validateFadeInAndRender).
+                JP   Fade_InScene
 
 Game_Update:
                 LD   HL, (FrameCounter)          ; общий счётчик кадров (анимация)

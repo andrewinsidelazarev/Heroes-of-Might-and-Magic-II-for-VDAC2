@@ -104,6 +104,19 @@ BRC_SelectSequence:
 ; Открыть HMM2BATL.PAK один раз и последовательно заполнить кэш страницами
 ; по 32 сектора. Loader_ReadSectors сам сохраняет/возвращает slot3=#90.
 BRC_LoadSequence:
+                ; Кадры займут страницы карты #20..: пометить их грязными ДО записи,
+                ; чтобы Adventure_LoadMap перечитал именно их (map_stream_ovl.asm).
+                LD   HL, (BRC_SequenceSectors)
+                LD   DE, BATTLE_RESULT_CACHE_PAGE_SECTORS - 1
+                ADD  HL, DE
+                ADD  HL, HL
+                ADD  HL, HL
+                ADD  HL, HL                         ; H = ceil(секторов / 32) = число страниц
+                LD   A, H
+                ADD  A, BATTLE_RESULT_CACHE_FIRST_PAGE - 1
+                LD   C, A
+                LD   B, BATTLE_RESULT_CACHE_FIRST_PAGE
+                CALL MapLoad_MarkDirty
                 LD   HL, BRC_PakName
                 LD   DE, MenuNameBuf
                 LD   BC, 13

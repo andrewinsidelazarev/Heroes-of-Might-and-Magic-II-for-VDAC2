@@ -1348,6 +1348,7 @@ Battle_Update:
                 LD   (EngagedMonIdx), A
 .exit_plain:    LD   A, 1
                 LD   (AdvReenter), A                ; возврат на карту БЕЗ сброса героя/дня/ресурсов
+                LD   (BattleResultFadeTick), A      ; окно итога закрыто: затемнение поля без окна
                 ; Бой затёр RAM_G-кэш террейн-композита (payload base0). Перед возвратом на карту
                 ; форсируем полный перезалив грунта: RuntimeLastOrigin = #FF (как в town.asm).
                 LD   HL, #FFFF

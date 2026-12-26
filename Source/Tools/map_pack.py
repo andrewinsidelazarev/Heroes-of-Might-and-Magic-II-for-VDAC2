@@ -23,6 +23,23 @@ from pak_builder import build_pak, TYPE_Z80_PAGE, SECTOR
 SPG_INI = ROOT / "spgbld_vdac2.ini"
 OUT_PAK = ROOT / "Build/HMM2MAP.PAK"
 OUT_INC = ROOT / "Source/ASM/generated_map_stream.inc"
+OUT_PROBE_INC = ROOT / "Source/ASM/generated_map_probe.inc"
+PROBE_BYTES = 4
+
+
+def probe_for(data: bytes) -> int:
+    """Смещение 4 характерных байт страницы (не все одинаковые), от середины к краям.
+    По пробам Adventure_LoadMap при первом входе проверяет, что SPG уже загрузил
+    страницу карты; иначе страница читается из HMM2MAP.PAK."""
+    last = len(data) - PROBE_BYTES
+    if last < 0:
+        return -1
+    mid = (last // 2) & ~3
+    for step in range(0, last + 4, 4):
+        for off in (mid + step, mid - step):
+            if 0 <= off <= last and len(set(data[off:off + PROBE_BYTES])) > 1:
+                return off
+    return 0
 
 # Страницы, которые ОСТАЮТСЯ в SPG-загрузчике (не стримим). Резидент/загрузчик/меню/
 # музыка/переменные/курсор + оверлеи сцен (свой стрим позже) + СТРУКТУРА карты
@@ -30,7 +47,10 @@ OUT_INC = ROOT / "Source/ASM/generated_map_stream.inc"
 # через 2 страницы — оставляем как в рабочем dev-SPG (мелкая, ~36КБ, без головоломки).
 # Стримим ТОЛЬКО битмапы террейна/объектов/вьюпортов (#20-8F/#96-99/#C4 — 2.2МБ, по 1 стр).
 NON_MAP_PAGES = {0x05, 0x06, 0x10, 0x11, 0x12, 0x14, 0x90, 0x91, 0x92, 0x93,
-                 0xA0, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8}
+                 0xA0, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8,
+                 # #A9 музыка (SPG) и #AA оверлей рекордов (свой стрим из HMM2SCN.PAK)
+                 # — не карта; в #AA есть изменяемое состояние, пробам карты оно мешает.
+                 0xA9, 0xAA}
 
 
 def parse_blocks(ini_path: Path):
@@ -55,6 +75,7 @@ def main() -> int:
         return 1
 
     entries = []
+    probes = []  # (page, смещение пробы, данные)
     table = []   # (page, sector_count) в порядке тела PAK
     for page, fn in map_blocks:
         data = fn.read_bytes()
@@ -64,6 +85,7 @@ def main() -> int:
             print(f"map_pack: страница #{page:02X} = {sectors} секторов >255 (B 8-бит)", file=sys.stderr)
             return 1
         table.append((page, sectors))
+        probes.append((page, probe_for(data), data))
 
     summary = build_pak(entries, OUT_PAK)
 
@@ -79,6 +101,19 @@ def main() -> int:
         L.append(f"                DEFB #{page:02X}, {sectors}")
     L.append("                endif")
     OUT_INC.write_text("\n".join(L) + "\n", encoding="utf-8")
+
+    P = ["; Сгенерировано Source/Tools/map_pack.py — пробы страниц карты для Adventure_LoadMap.",
+         "; Запись: DEFB страница; DEFW смещение; DEFB 4 байта содержимого.",
+         f"MAP_PROBE_COUNT      EQU {sum(1 for _, off, _ in probes if off >= 0)}",
+         "MapProbeTable:"]
+    for page, off, data in probes:
+        if off < 0:
+            continue
+        values = ", ".join(f"#{x:02X}" for x in data[off:off + PROBE_BYTES])
+        P.append(f"                DEFB #{page:02X}")
+        P.append(f"                DEFW #{off:04X}")
+        P.append(f"                DEFB {values}")
+    OUT_PROBE_INC.write_text("".join(line + "\n" for line in P), encoding="utf-8")
 
     total_kb = summary["total_bytes"] // 1024
     print(f"map pack -> HMM2MAP.PAK: {len(table)} страниц, {summary['total_sectors']} секторов, "
